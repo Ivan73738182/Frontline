@@ -22,7 +22,14 @@ class Bullet(val ox: Float, val oy: Float, val oz: Float,
     var travel = 0f
 }
 
-class Grenade(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, var fuse: Float)
+class Grenade(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, var fuse: Float, val owner: Soldier?)
+
+/** Дрон: kind 0 разведка (летит по прямой, подсвечивает врагов), kind 1 камикадзе (летит в точку и взрывается). */
+class Drone(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float,
+            val kind: Int, var t: Float, val tx: Float, val ty: Float, val tz: Float) { var revAcc = 0f }
+
+/** Точка захвата: cap от -1 (враг) до 1 (свои). */
+class CapPoint(val x: Float, val z: Float) { var cap = 0f }
 
 class Game(val world: World, private val sensK: Float, private val sfx: (Int, Float, Float) -> Unit) {
     companion object {
@@ -34,6 +41,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         const val GRENADES_MAX = 3
         const val BLAST_R = 7f
         const val HEAL_T = 2.2f
+        const val CAP_R = 9f
+        const val CAP_TARGET = 100f
+        const val SCOUT_CD = 25f
+        const val KAMI_MAX = 2
         // 0 автомат, 1 пистолет, 2 дробовик, 3 снайперка
         val MAG = intArrayOf(30, 12, 6, 5)
         val RES0 = intArrayOf(210, 60, 36, 25)
@@ -69,6 +80,17 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private val wRes = IntArray(4)
     var grenades = GRENADES_MAX
     private val grenadeList = ArrayList<Grenade>()
+    private val drones = ArrayList<Drone>()
+    private val points = arrayOf(CapPoint(-45f, -10f), CapPoint(0f, 5f), CapPoint(45f, -10f))
+    var scoreF = 0f
+    var scoreE = 0f
+    private var scoreT = 0f
+    var scoutCd = 0f
+    var kamiLeft = KAMI_MAX
+    private var stepT = 0f
+    val scoutReady: Boolean get() = scoutCd <= 0f
+    val capCount: Int get() = points.size
+    fun capOwner(i: Int): Int = if (points[i].cap > 0.5f) 1 else if (points[i].cap < -0.5f) -1 else 0
     private var gThrowT = 0f
     private var healing = 0f
     private var legT = 0f
@@ -147,6 +169,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         for (i in 0 until 7) soldiers.add(newBot(-28f + i * 8f + rr(-1f, 1f), 92f + rf() * 6f, 1, PIF))
         for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
         grenades = GRENADES_MAX; grenadeList.clear()
+        drones.clear(); scoutCd = 0f; kamiLeft = KAMI_MAX
+        scoreF = 0f; scoreE = 0f; scoreT = 0f; stepT = 0f
+        for (p in points) p.cap = 0f
         gThrowT = 0f; healing = 0f; legT = 0f; armT = 0f; boomT = 0f
         wpn = 0
         yaw = 0f; pitch = 0f; vy = 0f; onGround = true
@@ -171,17 +196,22 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (legT > 0f) legT -= dt
         if (armT > 0f) armT -= dt
         if (boomT > 0f) boomT -= dt
+        if (scoutCd > 0f) scoutCd -= dt
         if (state == 0 && !me.dead) playerUpdate(dt)
         else {
             Input.takeLook(lookBuf)
             Input.evJump = false; Input.evReload = false; Input.evAds = false
             Input.evCrouch = false; Input.evSwap = false; Input.evGrenade = false; Input.evHeal = false
+            Input.evScout = false; Input.evKami = false
         }
         me.yaw = yaw
         for (s in soldiers) if (!s.isPlayer) botUpdate(s, dt)
         if (me.dead) me.deadT += dt
         updateBullets(dt)
         updateGrenades(dt)
+        updateDrones(dt)
+        updateCapture(dt)
+        for (s in soldiers) if (s.revealT > 0f) s.revealT -= dt
         updateParts(dt)
         var f = 0
         var e = 0
@@ -190,6 +220,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (s.team == 0) f++ else e++
         }
         aliveFriends = f; aliveEnemies = e
+        if (state == 0 && scoreF >= CAP_TARGET) state = 1
+        if (state == 0 && scoreE >= CAP_TARGET) state = 3
         if (state == 0) {
             if (me.dead) { stateT += dt; if (stateT > 1.4f) state = 2 }
             else if (e == 0) { stateT += dt; if (stateT > 1.0f) state = 1 }
@@ -254,6 +286,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (grenades > 0 && gThrowT <= 0f) throwGrenade()
         }
 
+        if (Input.evScout) { Input.evScout = false; if (scoutCd <= 0f) launchScout() }
+        if (Input.evKami) { Input.evKami = false; if (kamiLeft > 0) launchKami() }
         // перезарядка
         if (Input.evReload) {
             Input.evReload = false
@@ -294,6 +328,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             }
         }
 
+        if (onGround && moveLen > 0.15f && crouch < 0.5f) {
+            stepT -= dt
+            if (stepT <= 0f) { stepT = 0.46f - 0.17f * moveLen; sfx(SND_CLICK, 0.10f, 0.55f + rf() * 0.15f) }
+        }
         if (regenT > 0f) regenT -= dt
         else if (me.hp < 100f) me.hp = min(100f, me.hp + 1.5f * dt)
         if (me.hitT > 0f) me.hitT -= dt
@@ -323,7 +361,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val dz = cos(yaw) * cp
         val sp = 14f
         grenadeList.add(Grenade(me.x + dx * 0.6f, me.y + eyeH() + dy * 0.6f - 0.2f, me.z + dz * 0.6f,
-            dx * sp, dy * sp + 4f, dz * sp, 2.2f))
+            dx * sp, dy * sp + 4f, dz * sp, 2.2f, me))
         sfx(SND_CLICK, 0.5f, 0.6f)
     }
 
@@ -340,15 +378,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             g.y += g.vy * dt
             if (g.y < 0.12f) { g.y = 0.12f; g.vy = -g.vy * 0.35f; g.vx *= 0.7f; g.vz *= 0.7f }
             if (g.fuse <= 0f) {
-                explode(g.x, g.y, g.z)
+                explode(g.x, g.y, g.z, g.owner ?: me, BLAST_R, 140f)
                 grenadeList[i] = grenadeList[grenadeList.size - 1]
                 grenadeList.removeAt(grenadeList.size - 1)
             } else i++
         }
     }
 
-    private fun explode(x: Float, y: Float, z: Float) {
-        boomT = 0.5f
+    private fun explode(x: Float, y: Float, z: Float, who: Soldier, r: Float, dmg0: Float) {
+        if (hypot(x - me.x, z - me.z) < 20f) boomT = 0.5f
         sfxAt(SND_BOOM, x, z, 1f)
         for (i in 0 until 26) addPart(x, y + 0.2f, z, rr(-6f, 6f), rr(1f, 7f), rr(-6f, 6f), rr(0.4f, 0.8f), rr(0.15f, 0.3f), 3)
         for (i in 0 until 16) addPart(x, y + 0.4f, z, rr(-3f, 3f), rr(1f, 4f), rr(-3f, 3f), rr(1.2f, 2.2f), rr(0.3f, 0.5f), 1)
@@ -357,11 +395,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val dx = s.x - x
             val dz = s.z - z
             val d = sqrt(dx * dx + dz * dz)
-            if (d < BLAST_R) {
-                val dmg = 140f * (1f - d / BLAST_R)
+            if (d < r) {
+                val dmg = dmg0 * (1f - d / r)
                 val nx = if (d > 0.01f) dx / d else 0f
                 val nz = if (d > 0.01f) dz / d else 0f
-                hit(s, me, if (s.isPlayer) dmg * 0.6f else dmg, 1, x, y, z, nx, 0.2f, nz)
+                hit(s, who, if (s.isPlayer) dmg * 0.6f else dmg, 1, x, y, z, nx, 0.2f, nz)
             }
         }
     }
@@ -465,6 +503,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         s.lastHitT = 0f
         val n = if (part == 0) 16 else 9
         for (i in 0 until n) addPart(px, py, pz, dx * rr(0.5f, 3f) + rr(-1.5f, 1.5f), rr(0.3f, 2.8f), dz * rr(0.5f, 3f) + rr(-1.5f, 1.5f), rr(0.5f, 1.0f), rr(0.04f, 0.09f), 0)
+        if (part == 1) for (i in 0 until 5) addPart(px, py, pz, dx * rr(0.5f, 2f) + rr(-1f, 1f), rr(0.8f, 2.5f), dz * rr(0.5f, 2f) + rr(-1f, 1f), rr(0.15f, 0.3f), 0.05f, 3)
         if (shooter === me) { hitMarkT = 0.25f; hitHead = part == 0 }
         if (s.isPlayer) {
             hurtT = 0.7f
@@ -531,6 +570,14 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (w >= l - 0.3f) { best = t; bd = d }
         }
         if (best != null) {
+            if (!s.hasLos) {
+                // позывной: свои рядом узнают цель
+                for (o in soldiers) {
+                    if (o === s || o.isPlayer || o.dead || o.team != s.team || o.hasLos) continue
+                    if (hypot(o.x - s.x, o.z - s.z) > 28f) continue
+                    o.tgt = best; o.lx = best.x; o.lz = best.z; o.seeT = 2f
+                }
+            }
             s.tgt = best; s.hasLos = true; s.seeT = 1.5f
             s.lx = best.x; s.lz = best.z
         } else s.hasLos = false
@@ -560,6 +607,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun newWaypoint(s: Soldier) {
+        if (rf() < 0.5f) {
+            // идём на точку, которая ещё не наша
+            val cands = points.filter { if (s.team == 0) it.cap < 0.5f else it.cap > -0.5f }
+            if (cands.isNotEmpty()) {
+                val p = cands[rnd.nextInt(cands.size)]
+                s.wpx = p.x + rr(-6f, 6f); s.wpz = p.z + rr(-6f, 6f); s.wpT = rr(8f, 14f)
+                return
+            }
+        }
         if (s.team == 0 && rf() < 0.4f && !me.dead) {
             s.wpx = me.x + rr(-12f, 12f); s.wpz = me.z + rr(8f, 30f)
         } else {
@@ -628,6 +684,16 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         sfxAt(SND_SHOT, s.x, s.z, if (s.pistol) 0.5f else 0.6f)
     }
 
+    /** Бросок гранаты по цели; не бросает, если рядом свои. */
+    private fun botThrow(s: Soldier, t: Soldier, dist: Float) {
+        for (o in soldiers) if (!o.dead && o.team == s.team && hypot(o.x - t.x, o.z - t.z) < 6f) return
+        val dx = (t.x - s.x) / dist; val dz = (t.z - s.z) / dist
+        val vh = dist / 0.95f
+        grenadeList.add(Grenade(s.x + dx * 0.6f, 1.5f, s.z + dz * 0.6f, dx * vh, 3.2f, dz * vh, 1.7f, s))
+        s.gren--; s.gCd = 6f
+        sfxAt(SND_CLICK, s.x, s.z, 0.3f)
+    }
+
     private fun botFire(s: Soldier, t: Soldier, dist: Float, dt: Float) {
         s.shootT -= dt
         if (s.reloadT > 0f) return
@@ -669,6 +735,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (s.hitT > 0f) s.hitT -= dt
         if (s.flash > 0f) s.flash -= dt
         s.lastHitT += dt
+        if (s.gCd > 0f) s.gCd -= dt
         if (s.reloadT > 0f) {
             s.reloadT -= dt
             if (s.reloadT <= 0f) s.ammo = magOf(s)
@@ -712,10 +779,16 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 val gz = tgt.z + cos(ang) * d
                 val gdx = gx - s.x; val gdz = gz - s.z
                 val gd = hypot(gdx, gdz)
-                if (gd > 1.2f) { vx = gdx / gd * 3.4f; vz = gdz / gd * 3.4f }
+                if (s.hp >= 40f || dist <= 3f) {
+                    if (gd > 1.2f) { vx = gdx / gd * 3.4f; vz = gdz / gd * 3.4f }
+                } else {
+                    // ранен и не нашёл укрытие: отходим
+                    vx = -dx / dist * 3.6f; vz = -dz / dist * 3.6f
+                }
                 if (s.ammo < magOf(s) / 3 && s.reloadT <= 0f) startBotReload(s)
             }
             turn(s, atan2(dx, dz), 5f * dt)
+            if (s.gren > 0 && s.gCd <= 0f && dist in 10f..26f && rf() < dt * 0.5f) botThrow(s, tgt, dist)
             botFire(s, tgt, dist, dt)
         } else if (tgt != null && s.seeT > 0f) {
             // цель пропала из виду: помним, где была
@@ -970,6 +1043,16 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
+    /** Проекция точки мира в экран: ndc в out[0..1]. false — за камерой или далеко за экраном. */
+    fun project(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
+        val w = vp[3] * x + vp[7] * y + vp[11] * z + vp[15]
+        if (w <= 0.01f) return false
+        val nx = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / w
+        val ny = (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) / w
+        out[0] = nx; out[1] = ny
+        return abs(nx) < 1.1f && abs(ny) < 1.1f
+    }
+
     fun render() {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val fov = 66f - (if (wpn == 3) 50f else 30f) * ads
@@ -989,6 +1072,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.identity(ident)
         Gfx.begin(vp, ex, ey, ez, 35f, 140f)
         Gfx.draw(world.mesh, ident, 1f, 1f, 1f, 1f, 1f, 1f)
+        drawPatches(ex, ez)
         for (i in 0 until decN) {
             val dx = decX[i] - ex; val dz = decZ[i] - ez
             if (dx * dx + dz * dz > 4900f) continue
@@ -1003,6 +1087,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             drawSoldier(s)
         }
         drawBullets()
+        drawDrones()
+        drawPoints()
         for (p in parts) {
             Mat.translate(m1, p.x, p.y, p.z)
             when (p.kind) {
@@ -1026,6 +1112,128 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             Gfx.cube(m1, 0.22f, 0.22f, 0.22f, if (red) 0xB71C1C else 0x4B5320, 0.05f)
         }
         if (!me.dead && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
+    }
+
+    private fun launchScout() {
+        drones.add(Drone(me.x, 28f, me.z, sin(yaw) * 12f, 0f, cos(yaw) * 12f, 0, 12f, 0f, 0f, 0f))
+        scoutCd = SCOUT_CD
+        msg = "РАЗВЕДДРОН В ВОЗДУХЕ"; msgT = 1.6f
+        sfx(SND_CLICK, 0.6f, 1.4f)
+    }
+
+    private fun launchKami() {
+        val cp = cos(pitch)
+        val dx = sin(yaw) * cp; val dy = sin(pitch); val dz = cos(yaw) * cp
+        val ex = me.x; val ey = me.y + eyeH(); val ez = me.z
+        val t = world.ray(ex, ey, ez, dx, dy, dz, 150f)
+        drones.add(Drone(ex + dx * 0.8f, ey - 0.2f, ez + dz * 0.8f, 0f, 0f, 0f, 1, 8f,
+            ex + dx * t, ey + dy * t, ez + dz * t))
+        kamiLeft--
+        msg = "КАМИКАДЗЕ ЗАПУЩЕН"; msgT = 1.4f
+        sfx(SND_CLICK, 0.6f, 0.8f)
+    }
+
+    private fun updateDrones(dt: Float) {
+        var i = 0
+        while (i < drones.size) {
+            val d = drones[i]
+            var gone = false
+            d.t -= dt
+            if (d.kind == 0) {
+                d.x += d.vx * dt; d.z += d.vz * dt
+                d.revAcc -= dt
+                if (d.revAcc <= 0f) {
+                    d.revAcc = 0.25f
+                    for (s in soldiers) if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 45f) s.revealT = 4f
+                }
+                if (d.t <= 0f) gone = true
+            } else {
+                val dx = d.tx - d.x; val dy = d.ty - d.y; val dz = d.tz - d.z
+                val dd = sqrt(dx * dx + dy * dy + dz * dz)
+                var boom = d.t <= 0f || dd < 1f
+                if (!boom) for (s in soldiers) if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 1.8f) { boom = true; break }
+                if (boom) { explode(d.x, d.y, d.z, me, 5f, 120f); gone = true }
+                else {
+                    val st = min(dd, 16f * dt)
+                    d.x += dx / dd * st; d.y += dy / dd * st; d.z += dz / dd * st
+                }
+            }
+            if (gone) { drones[i] = drones[drones.size - 1]; drones.removeAt(drones.size - 1) } else i++
+        }
+    }
+
+    /** Захват точек: пока у точки только свои (или только враги), шкала растёт; очки по секундам. */
+    private fun updateCapture(dt: Float) {
+        for (p in points) {
+            var f = 0; var e = 0
+            for (s in soldiers) {
+                if (s.dead || hypot(s.x - p.x, s.z - p.z) > CAP_R) continue
+                if (s.team == 0) f++ else e++
+            }
+            if (f > 0 && e == 0) p.cap = min(1f, p.cap + dt * 0.3f * min(f, 3))
+            else if (e > 0 && f == 0) p.cap = max(-1f, p.cap - dt * 0.3f * min(e, 3))
+        }
+        scoreT += dt
+        if (scoreT >= 1f) {
+            scoreT -= 1f
+            for (p in points) {
+                if (p.cap > 0.5f) scoreF += 1f else if (p.cap < -0.5f) scoreE += 1f
+            }
+        }
+    }
+
+    private fun drawDrones() {
+        for (d in drones) {
+            val body = if (d.kind == 1) 0x33691E else 0x4FC3F7
+            Mat.translate(m1, d.x, d.y, d.z)
+            Gfx.cube(m1, 0.22f, 0.1f, 0.22f, body)
+            Mat.translate(m1, d.x, d.y + 0.1f, d.z)
+            Gfx.cube(m1, 0.7f, 0.02f, 0.05f, 0x263238)
+            Mat.translate(m1, d.x, d.y + 0.1f, d.z)
+            Gfx.cube(m1, 0.05f, 0.02f, 0.7f, 0x263238)
+            if (d.kind == 1 && (time * 8f).toInt() % 2 == 0) {
+                Mat.translate(m1, d.x, d.y - 0.12f, d.z)
+                Gfx.cube(m1, 0.05f, 0.05f, 0.05f, 0xFF1744)
+            }
+        }
+    }
+
+    private fun drawPoints() {
+        for (p in points) {
+            val c = if (p.cap > 0.5f) 0x2E7D32 else if (p.cap < -0.5f) 0xC62828 else 0x9E9E9E
+            Mat.translate(m1, p.x, 0.03f, p.z)
+            Gfx.cube(m1, CAP_R * 2f, 0.03f, CAP_R * 2f, c)
+            Mat.translate(m1, p.x, 1.6f, p.z)
+            Gfx.cube(m1, 0.08f, 3.2f, 0.08f, 0x37474F)
+            Mat.translate(m1, p.x, 3.1f, p.z)
+            Gfx.cube(m1, 0.7f, 0.45f, 0.05f, c, 0.25f)
+        }
+    }
+
+    private val patX = FloatArray(140)
+    private val patZ = FloatArray(140)
+    private val patS = FloatArray(140)
+    private val patC = IntArray(140)
+    private val patColors = intArrayOf(0x4E5B2E, 0x5A6633, 0x6B5A3A, 0x3F4A2A)
+
+    /** Пятна грунта (трава, земля): статичные, генерятся один раз. */
+    private fun drawPatches(ex: Float, ez: Float) {
+        for (i in 0 until patX.size) {
+            val dx = patX[i] - ex; val dz = patZ[i] - ez
+            if (dx * dx + dz * dz > 6400f) continue
+            Mat.translate(m1, patX[i], 0.01f, patZ[i])
+            Gfx.cube(m1, patS[i], 0.01f, patS[i] * 0.8f, patC[i])
+        }
+    }
+
+    init {
+        val pr = Random(4242)
+        for (i in 0 until patX.size) {
+            patX[i] = pr.nextFloat() * 200f - 100f
+            patZ[i] = pr.nextFloat() * 200f - 100f
+            patS[i] = 1.5f + pr.nextFloat() * 3f
+            patC[i] = patColors[pr.nextInt(patColors.size)]
+        }
     }
 
     init {

@@ -33,10 +33,11 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
     private var running = false
 
     // кнопки: 0 огонь, 1 прицел, 2 прыжок, 3 перезарядка, 4 присесть, 5 меню
-    private val bx = FloatArray(9)
-    private val by = FloatArray(9)
-    private val br = FloatArray(9)
-    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ", "ОРУЖИЕ", "ГРАНАТА", "ЛЕЧЕНИЕ")
+    private val bx = FloatArray(11)
+    private val by = FloatArray(11)
+    private val br = FloatArray(11)
+    private val pr = FloatArray(2)
+    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ", "ОРУЖИЕ", "ГРАНАТА", "ЛЕЧЕНИЕ", "РАЗВЕДКА", "КАМИКАДЗЕ")
 
     private fun layout() {
         val w = width.toFloat()
@@ -50,6 +51,8 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         bx[6] = w - 250f * d; by[6] = h - 45f * d; br[6] = 26f * d
         bx[7] = w - 262f * d; by[7] = h - 118f * d; br[7] = 28f * d
         bx[8] = w - 330f * d; by[8] = h - 45f * d; br[8] = 26f * d
+        bx[9] = w - 410f * d; by[9] = h - 45f * d; br[9] = 26f * d
+        bx[10] = w - 330f * d; by[10] = h - 118f * d; br[10] = 28f * d
     }
 
     private fun txt(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, al: Paint.Align) {
@@ -120,6 +123,19 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         // счёт
         txt(c, "СВОИ " + game.aliveFriends + "   ВРАГИ " + game.aliveEnemies, w / 2f, 24f * d, 15f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         txt(c, "Убито: " + game.kills, w / 2f, 42f * d, 11f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
+        txt(c, "ОЧКИ " + game.scoreF.toInt() + " : " + game.scoreE.toInt(), w / 2f, 62f * d, 13f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
+        for (i in 0 until game.capCount) {
+            val o = game.capOwner(i)
+            val col = if (o > 0) 0xFF66BB6A.toInt() else if (o < 0) 0xFFEF5350.toInt() else 0xFF9E9E9E.toInt()
+            c.drawCircle(w / 2f + (i - 1) * 40f * d, 82f * d, 7f * d, fill(col))
+        }
+        // отметки разведанных врагов: видны через стены
+        for (s in game.soldiers) {
+            if (s.team != 1 || s.dead || s.revealT <= 0f) continue
+            if (game.project(s.x, s.y + 1.0f, s.z, pr)) {
+                c.drawCircle((pr[0] + 1f) / 2f * w, (1f - pr[1]) / 2f * h, 10f * d, stroke(0xFFFF5252.toInt(), 2f * d))
+            }
+        }
         if (game.msgT > 0f) txt(c, game.msg, w / 2f, h * 0.3f, 20f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         if (game.reloadT > 0f) {
             val p = 1f - game.reloadT / game.reloadMax
@@ -152,6 +168,10 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
             drawBtn(c, 6, false)
             drawBtn(c, 7, false)
             drawBtn(c, 8, game.healPct > 0f)
+            drawBtn(c, 9, game.scoutReady)
+            drawBtn(c, 10, game.kamiLeft > 0)
+            txt(c, "x" + game.kamiLeft, bx[10], by[10] - br[10] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
+            if (!game.scoutReady) txt(c, "" + (game.scoutCd + 0.99f).toInt() + "с", bx[9], by[9] - br[9] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             txt(c, "x" + game.grenades, bx[7], by[7] - br[7] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             if (game.healPct > 0f) {
                 rf.set(bx[8] - 40f * d, by[8] + br[8] + 6f * d, bx[8] - 40f * d + 80f * d * game.healPct, by[8] + br[8] + 11f * d)
@@ -164,6 +184,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (Input.paused) overlay(c, w, h, "ПАУЗА", "", "ПРОДОЛЖИТЬ", "В МЕНЮ")
         else if (game.state == 1) overlay(c, w, h, "ПОБЕДА", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
         else if (game.state == 2) overlay(c, w, h, "ВЫ ПОГИБЛИ", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
+        else if (game.state == 3) overlay(c, w, h, "ПОРАЖЕНИЕ", "Очки врага: " + game.scoreE.toInt(), "ЗАНОВО", "В МЕНЮ")
     }
 
     private fun overlay(c: Canvas, w: Float, h: Float, title: String, sub: String, a: String, b: String) {
@@ -201,6 +222,8 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (hitBtn(6, x, y)) { Input.evSwap = true; return }
         if (hitBtn(7, x, y)) { Input.evGrenade = true; return }
         if (hitBtn(8, x, y)) { Input.evHeal = true; return }
+        if (hitBtn(9, x, y)) { Input.evScout = true; return }
+        if (hitBtn(10, x, y)) { Input.evKami = true; return }
         if (x < width * 0.45f && y > height * 0.2f) {
             if (moveId == -1) { moveId = id; moveBX = x; moveBY = y; Input.moveX = 0f; Input.moveY = 0f }
         } else if (lookId == -1) {

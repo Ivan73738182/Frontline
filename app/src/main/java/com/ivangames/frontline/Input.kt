@@ -13,6 +13,8 @@ object Input {
     @Volatile var evSwap = false
     @Volatile var evGrenade = false
     @Volatile var evHeal = false
+    @Volatile var evScout = false
+    @Volatile var evKami = false
     private var lx = 0f
     private var ly = 0f
 
@@ -26,6 +28,7 @@ object Input {
     fun clear() {
         moveX = 0f; moveY = 0f; fire = false
         evJump = false; evReload = false; evAds = false; evCrouch = false; evSwap = false
+        evGrenade = false; evHeal = false; evScout = false; evKami = false
         evGrenade = false; evHeal = false
         takeLook(FloatArray(2))
     }

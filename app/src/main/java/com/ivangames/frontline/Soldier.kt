@@ -41,6 +41,9 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var stuck = 0f
     var avoid = 0f
     var avoidSide = 1f
+    var revealT = 0f
+    var gren = 1
+    var gCd = 0f
 }
 
 /**
