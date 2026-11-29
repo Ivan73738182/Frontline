@@ -158,10 +158,15 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
                 c.drawCircle(95f * d, h - 95f * d, 22f * d, fill(0x55FFFFFF))
             }
             drawBtn(c, 0, Input.fire)
-            drawBtn(c, 1, game.adsOnFlag)
-            drawBtn(c, 2, false)
-            drawBtn(c, 3, game.reloadT > 0f)
-            drawBtn(c, 4, game.crouchFlag)
+            if (!game.piloting) {
+                drawBtn(c, 1, game.adsOnFlag)
+                drawBtn(c, 2, false)
+                drawBtn(c, 3, game.reloadT > 0f)
+                drawBtn(c, 4, game.crouchFlag)
+            } else {
+                txt(c, if (game.pilotKind == 1) "ОГОНЬ - ПОДРЫВ, ДРОН - ОТПУСТИТЬ" else "ДРОН - ОТПУСТИТЬ", w / 2f, h * 0.22f, 15f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
+                txt(c, "ЛЕВЫЙ СТИК - ПОЛЁТ, ОБЗОР - ПОВОРОТ", w / 2f, h * 0.22f + 20f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
+            }
         }
         drawBtn(c, 5, false)
         if (!game.me.dead && game.state == 0) {

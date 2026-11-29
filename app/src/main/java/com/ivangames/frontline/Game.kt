@@ -25,8 +25,11 @@ class Bullet(val ox: Float, val oy: Float, val oz: Float,
 class Grenade(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, var fuse: Float, val owner: Soldier?)
 
 /** Дрон: kind 0 разведка (летит по прямой, подсвечивает врагов), kind 1 камикадзе (летит в точку и взрывается). */
-class Drone(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float,
-            val kind: Int, var t: Float, val tx: Float, val ty: Float, val tz: Float) { var revAcc = 0f }
+class Drone(var x: Float, var y: Float, var z: Float, val kind: Int, var t: Float) {
+    var vx = 0f; var vy = 0f; var vz = 0f
+    var yaw = 0f; var pitch = 0f
+    var revAcc = 0f
+}
 
 /** Точка захвата: cap от -1 (враг) до 1 (свои). */
 class CapPoint(val x: Float, val z: Float) { var cap = 0f }
@@ -87,6 +90,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private var scoreT = 0f
     var scoutCd = 0f
     var kamiLeft = KAMI_MAX
+    private var pilot: Drone? = null
+    private var pilotPrevFire = false
+    val piloting: Boolean get() = pilot != null
+    val pilotKind: Int get() = pilot?.kind ?: -1
     private var stepT = 0f
     val scoutReady: Boolean get() = scoutCd <= 0f
     val capCount: Int get() = points.size
@@ -170,6 +177,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
         grenades = GRENADES_MAX; grenadeList.clear()
         drones.clear(); scoutCd = 0f; kamiLeft = KAMI_MAX
+        pilot = null; pilotPrevFire = false
         scoreF = 0f; scoreE = 0f; scoreT = 0f; stepT = 0f
         for (p in points) p.cap = 0f
         gThrowT = 0f; healing = 0f; legT = 0f; armT = 0f; boomT = 0f
@@ -197,7 +205,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (armT > 0f) armT -= dt
         if (boomT > 0f) boomT -= dt
         if (scoutCd > 0f) scoutCd -= dt
-        if (state == 0 && !me.dead) playerUpdate(dt)
+        if (state == 0 && !me.dead) { if (pilot != null) pilotUpdate(dt) else playerUpdate(dt) }
         else {
             Input.takeLook(lookBuf)
             Input.evJump = false; Input.evReload = false; Input.evAds = false
@@ -286,8 +294,16 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (grenades > 0 && gThrowT <= 0f) throwGrenade()
         }
 
-        if (Input.evScout) { Input.evScout = false; if (scoutCd <= 0f) launchScout() }
-        if (Input.evKami) { Input.evKami = false; if (kamiLeft > 0) launchKami() }
+        if (Input.evScout) {
+            Input.evScout = false
+            val sc = drones.firstOrNull { it.kind == 0 }
+            if (sc != null) takeControl(sc) else if (scoutCd <= 0f) launchScout()
+        }
+        if (Input.evKami) {
+            Input.evKami = false
+            val km = drones.firstOrNull { it.kind == 1 }
+            if (km != null) takeControl(km) else if (kamiLeft > 0) launchKami()
+        }
         // перезарядка
         if (Input.evReload) {
             Input.evReload = false
@@ -1058,12 +1074,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val fov = 66f - (if (wpn == 3) 50f else 30f) * ads
         Mat.perspective(proj, fov, aspect, 0.12f, 260f)
         val shake = (if (hurtT > 0f) hurtT * 0.02f else 0f) + (if (boomT > 0f) boomT * 0.12f else 0f)
-        val cy = yaw + (rf() - 0.5f) * shake
-        val cp = pitch + (rf() - 0.5f) * shake
-        val bobY = abs(sin(bob * 2f)) * 0.04f * (1f - ads)
-        val ex = me.x
-        val ey = me.y + eyeH() + bobY
-        val ez = me.z
+        val pd = pilot
+        val cy = (pd?.yaw ?: yaw) + (rf() - 0.5f) * shake
+        val cp = (pd?.pitch ?: pitch) + (rf() - 0.5f) * shake
+        val bobY = if (pd == null) abs(sin(bob * 2f)) * 0.04f * (1f - ads) else 0f
+        val ex = pd?.x ?: me.x
+        val ey = pd?.y ?: (me.y + eyeH() + bobY)
+        val ez = pd?.z ?: me.z
         val fx = sin(cy) * cos(cp)
         val fy = sin(cp)
         val fz = cos(cy) * cos(cp)
@@ -1111,26 +1128,76 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val red = g.fuse < 0.5f && ((g.fuse * 12f).toInt() % 2 == 0)
             Gfx.cube(m1, 0.22f, 0.22f, 0.22f, if (red) 0xB71C1C else 0x4B5320, 0.05f)
         }
-        if (!me.dead && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
+        if (!me.dead && pilot == null && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
+    }
+
+    private fun takeControl(d: Drone) {
+        pilot = d
+        pilotPrevFire = false
+        msg = if (d.kind == 0) "РАЗВЕДДРОН: УПРАВЛЕНИЕ" else "КАМИКАДЗЕ: УПРАВЛЕНИЕ"
+        msgT = 1.2f
     }
 
     private fun launchScout() {
-        drones.add(Drone(me.x, 28f, me.z, sin(yaw) * 12f, 0f, cos(yaw) * 12f, 0, 12f, 0f, 0f, 0f))
+        val d = Drone(me.x, me.y + eyeH() + 0.5f, me.z, 0, 60f)
+        d.yaw = yaw
+        d.pitch = -0.1f
+        drones.add(d)
         scoutCd = SCOUT_CD
-        msg = "РАЗВЕДДРОН В ВОЗДУХЕ"; msgT = 1.6f
+        takeControl(d)
         sfx(SND_CLICK, 0.6f, 1.4f)
     }
 
     private fun launchKami() {
-        val cp = cos(pitch)
-        val dx = sin(yaw) * cp; val dy = sin(pitch); val dz = cos(yaw) * cp
-        val ex = me.x; val ey = me.y + eyeH(); val ez = me.z
-        val t = world.ray(ex, ey, ez, dx, dy, dz, 150f)
-        drones.add(Drone(ex + dx * 0.8f, ey - 0.2f, ez + dz * 0.8f, 0f, 0f, 0f, 1, 8f,
-            ex + dx * t, ey + dy * t, ez + dz * t))
+        val d = Drone(me.x, me.y + eyeH() - 0.2f, me.z, 1, 25f)
+        d.yaw = yaw
+        d.pitch = pitch
+        drones.add(d)
         kamiLeft--
-        msg = "КАМИКАДЗЕ ЗАПУЩЕН"; msgT = 1.4f
+        takeControl(d)
         sfx(SND_CLICK, 0.6f, 0.8f)
+    }
+
+    /** Ручной полёт: стик = ход (вперёд/назад, боком), обзор = поворот. ОГОНЬ у камикадзе = подрыв. */
+    private fun pilotUpdate(dt: Float) {
+        val d = pilot ?: return
+        Input.takeLook(lookBuf)
+        val k = 0.0042f * sensK
+        d.yaw -= lookBuf[0] * k
+        d.pitch = (d.pitch - lookBuf[1] * k).coerceIn(-1.3f, 1.3f)
+        var mx = Input.moveX
+        var my = Input.moveY
+        val len = hypot(mx, my)
+        if (len > 1f) { mx /= len; my /= len }
+        val cp = cos(d.pitch)
+        val fx = sin(d.yaw) * cp; val fy = sin(d.pitch); val fz = cos(d.yaw) * cp
+        val rx = -cos(d.yaw); val rz = sin(d.yaw)
+        if (d.kind == 0) {
+            d.vx = fx * my * 12f + rx * mx * 8f
+            d.vy = fy * my * 12f
+            d.vz = fz * my * 12f + rz * mx * 8f
+        } else {
+            d.vx = fx * 18f; d.vy = fy * 18f; d.vz = fz * 18f
+        }
+        Input.evJump = false; Input.evReload = false; Input.evAds = false; Input.evCrouch = false
+        Input.evHeal = false; Input.evGrenade = false; Input.evSwap = false
+        val pressedScout = Input.evScout
+        val pressedKami = Input.evKami
+        Input.evScout = false; Input.evKami = false
+        val firePressed = Input.fire && !pilotPrevFire
+        pilotPrevFire = Input.fire
+        if (pressedScout || pressedKami) {
+            // отпустить управление: разведдрон зависает, камикадзе летит прямо
+            if (d.kind == 0) { d.vx = 0f; d.vy = 0f; d.vz = 0f }
+            pilot = null
+            msg = "УПРАВЛЕНИЕ ОТПУЩЕНО"; msgT = 1f
+            return
+        }
+        if (firePressed && d.kind == 1) {
+            explode(d.x, d.y, d.z, me, 5f, 120f)
+            drones.remove(d)
+            pilot = null
+        }
     }
 
     private fun updateDrones(dt: Float) {
@@ -1139,8 +1206,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val d = drones[i]
             var gone = false
             d.t -= dt
+            val nx = d.x + d.vx * dt
+            val ny = d.y + d.vy * dt
+            val nz = d.z + d.vz * dt
             if (d.kind == 0) {
-                d.x += d.vx * dt; d.z += d.vz * dt
+                // разведка: высота 3..40 м, стены останавливают
+                if (!world.inAnyBox(nx, nz, 0.2f)) { d.x = nx; d.z = nz }
+                d.y = ny.coerceIn(3f, 40f)
                 d.revAcc -= dt
                 if (d.revAcc <= 0f) {
                     d.revAcc = 0.25f
@@ -1148,17 +1220,21 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 }
                 if (d.t <= 0f) gone = true
             } else {
-                val dx = d.tx - d.x; val dy = d.ty - d.y; val dz = d.tz - d.z
-                val dd = sqrt(dx * dx + dy * dy + dz * dz)
-                var boom = d.t <= 0f || dd < 1f
-                if (!boom) for (s in soldiers) if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 1.8f) { boom = true; break }
-                if (boom) { explode(d.x, d.y, d.z, me, 5f, 120f); gone = true }
-                else {
-                    val st = min(dd, 16f * dt)
-                    d.x += dx / dd * st; d.y += dy / dd * st; d.z += dz / dd * st
+                // камикадзе: подрыв от стены, земли, врага или по таймеру
+                var boom = d.t <= 0f || ny < 0.3f || world.inAnyBox(nx, nz, 0.1f)
+                if (!boom) {
+                    d.x = nx; d.y = ny; d.z = nz
+                    for (s in soldiers) {
+                        if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 1.8f && d.y < 2.4f) { boom = true; break }
+                    }
                 }
+                if (boom) { explode(d.x, d.y, d.z, me, 5f, 120f); gone = true }
             }
-            if (gone) { drones[i] = drones[drones.size - 1]; drones.removeAt(drones.size - 1) } else i++
+            if (gone) {
+                if (pilot === d) pilot = null
+                drones[i] = drones[drones.size - 1]
+                drones.removeAt(drones.size - 1)
+            } else i++
         }
     }
 
@@ -1184,6 +1260,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun drawDrones() {
         for (d in drones) {
+            if (d === pilot) continue
             val body = if (d.kind == 1) 0x33691E else 0x4FC3F7
             Mat.translate(m1, d.x, d.y, d.z)
             Gfx.cube(m1, 0.22f, 0.1f, 0.22f, body)
