@@ -18,25 +18,34 @@ class Part(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Floa
 class Bullet(val ox: Float, val oy: Float, val oz: Float,
              val dx: Float, val dy: Float, val dz: Float,
              val dist: Float, val speed: Float, val shooter: Soldier,
-             val dmg: Float, val hitS: Soldier?, val part: Int, val pistol: Boolean) {
+             val dmg: Float, val hitS: Soldier?, val part: Int, val pistol: Boolean, val range: Float) {
     var travel = 0f
 }
+
+class Grenade(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, var fuse: Float)
 
 class Game(val world: World, private val sensK: Float, private val sfx: (Int, Float, Float) -> Unit) {
     companion object {
         const val SND_SHOT = 0
+        const val SND_BOOM = 1
         const val SND_HIT = 2
         const val SND_CLICK = 3
         const val MAX_RANGE = 250f
-        // 0 автомат, 1 пистолет
-        val MAG = intArrayOf(30, 12)
-        val RES0 = intArrayOf(210, 60)
-        val RELOAD = floatArrayOf(2.3f, 1.4f)
-        val FIRE_INT = floatArrayOf(0.095f, 0.3f)
-        val DMG = floatArrayOf(22f, 30f)
-        val BSPEED = floatArrayOf(340f, 300f)
-        val SPREAD = floatArrayOf(0.25f, 0.12f)
-        val WNAME = arrayOf("АВТОМАТ", "ПИСТОЛЕТ")
+        const val GRENADES_MAX = 3
+        const val BLAST_R = 7f
+        const val HEAL_T = 2.2f
+        // 0 автомат, 1 пистолет, 2 дробовик, 3 снайперка
+        val MAG = intArrayOf(30, 12, 6, 5)
+        val RES0 = intArrayOf(210, 60, 36, 25)
+        val RELOAD = floatArrayOf(2.3f, 1.4f, 2.6f, 2.8f)
+        val FIRE_INT = floatArrayOf(0.095f, 0.3f, 0.85f, 1.3f)
+        val DMG = floatArrayOf(22f, 30f, 9f, 95f)
+        val BSPEED = floatArrayOf(340f, 300f, 240f, 900f)
+        val SPREAD = floatArrayOf(0.25f, 0.12f, 3.2f, 0.02f)
+        val PELLETS = intArrayOf(1, 1, 8, 1)
+        val RANGE = floatArrayOf(250f, 250f, 60f, 250f)
+        val SEMI = booleanArrayOf(false, true, true, true)
+        val WNAME = arrayOf("АВТОМАТ", "ПИСТОЛЕТ", "ДРОБОВИК", "СНАЙПЕРКА")
     }
 
     private val rnd = Random(System.nanoTime())
@@ -56,8 +65,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private var vy = 0f
     var onGround = true
     var wpn = 0
-    private val wAmmo = IntArray(2)
-    private val wRes = IntArray(2)
+    private val wAmmo = IntArray(4)
+    private val wRes = IntArray(4)
+    var grenades = GRENADES_MAX
+    private val grenadeList = ArrayList<Grenade>()
+    private var gThrowT = 0f
+    private var healing = 0f
+    private var legT = 0f
+    private var armT = 0f
+    private var boomT = 0f
     var reloadT = 0f
     private var fireT = 0f
     private var swapT = 0f
@@ -91,6 +107,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     val ammo: Int get() = wAmmo[wpn]
     val reserve: Int get() = wRes[wpn]
     val reloadMax: Float get() = RELOAD[wpn]
+    val legHurt: Boolean get() = legT > 0f
+    val armHurt: Boolean get() = armT > 0f
+    val healPct: Float get() = healing / HEAL_T
     val weaponName: String get() = WNAME[wpn]
     val hp: Float get() = me.hp
     val adsOnFlag: Boolean get() = adsOn
@@ -126,8 +145,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         soldiers.add(me)
         for (i in 0 until 6) soldiers.add(newBot(-17f + i * 7f + rr(-1f, 1f), -92f - rf() * 6f, 0, 0f))
         for (i in 0 until 7) soldiers.add(newBot(-28f + i * 8f + rr(-1f, 1f), 92f + rf() * 6f, 1, PIF))
-        wAmmo[0] = MAG[0]; wAmmo[1] = MAG[1]
-        wRes[0] = RES0[0]; wRes[1] = RES0[1]
+        for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
+        grenades = GRENADES_MAX; grenadeList.clear()
+        gThrowT = 0f; healing = 0f; legT = 0f; armT = 0f; boomT = 0f
         wpn = 0
         yaw = 0f; pitch = 0f; vy = 0f; onGround = true
         reloadT = 0f; fireT = 0f; swapT = 0f; prevFire = false; flashT = 0f; recoil = 0f
@@ -148,16 +168,20 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (hurtT > 0f) hurtT -= dt
         if (hitMarkT > 0f) hitMarkT -= dt
         if (flashT > 0f) flashT -= dt
+        if (legT > 0f) legT -= dt
+        if (armT > 0f) armT -= dt
+        if (boomT > 0f) boomT -= dt
         if (state == 0 && !me.dead) playerUpdate(dt)
         else {
             Input.takeLook(lookBuf)
             Input.evJump = false; Input.evReload = false; Input.evAds = false
-            Input.evCrouch = false; Input.evSwap = false
+            Input.evCrouch = false; Input.evSwap = false; Input.evGrenade = false; Input.evHeal = false
         }
         me.yaw = yaw
         for (s in soldiers) if (!s.isPlayer) botUpdate(s, dt)
         if (me.dead) me.deadT += dt
         updateBullets(dt)
+        updateGrenades(dt)
         updateParts(dt)
         var f = 0
         var e = 0
@@ -179,6 +203,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val k = 0.0042f * sensK * (1f - 0.55f * ads)
         yaw -= lookBuf[0] * k
         pitch -= lookBuf[1] * k
+        if (armT > 0f) {
+            // раненая рука уводит прицел
+            yaw += sin(time * 6.5f) * 0.0012f * min(1f, armT)
+            pitch += cos(time * 4.1f) * 0.0009f * min(1f, armT)
+        }
         if (pitch > 1.45f) pitch = 1.45f
         if (pitch < -1.45f) pitch = -1.45f
 
@@ -192,7 +221,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val len = hypot(mx, my)
         if (len > 1f) { mx /= len; my /= len }
         moveLen = min(1f, len)
-        val sp = 4.4f * (1f - 0.5f * crouch) * (1f - 0.35f * ads)
+        val sp = 4.4f * (1f - 0.5f * crouch) * (1f - 0.35f * ads) * (if (legT > 0f) 0.5f else 1f)
         val fx = sin(yaw); val fz = cos(yaw)
         val rx = -cos(yaw); val rz = sin(yaw)
         tmpP[0] = me.x + (fx * my + rx * mx) * sp * dt
@@ -211,12 +240,19 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (onGround) bob += moveLen * sp * dt * 2.2f
         recoil = max(0f, recoil - dt * 6f)
 
-        // смена оружия
+        // смена оружия по кругу
         if (Input.evSwap) {
             Input.evSwap = false
             if (swapT <= 0f) swapWeapon()
         }
         if (swapT > 0f) swapT -= dt
+        if (gThrowT > 0f) gThrowT -= dt
+
+        // гранаты
+        if (Input.evGrenade) {
+            Input.evGrenade = false
+            if (grenades > 0 && gThrowT <= 0f) throwGrenade()
+        }
 
         // перезарядка
         if (Input.evReload) {
@@ -232,13 +268,32 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         fireT -= dt
         val held = Input.fire
-        val trig = if (wpn == 1) held && !prevFire else held   // пистолет: один выстрел на нажатие
+        val trig = if (SEMI[wpn]) held && !prevFire else held
         prevFire = held
         if (trig && reloadT <= 0f && fireT <= 0f && swapT <= 0f) {
             if (ammo > 0) shoot()
             else if (reserve > 0) startReload()
             else { fireT = 0.4f; sfx(SND_CLICK, 0.5f, 1f); msg = "НЕТ ПАТРОНОВ"; msgT = 1f }
         }
+
+        // перевязка: держать, пока стоишь и не стреляешь
+        if (Input.evHeal) {
+            Input.evHeal = false
+            if (healing <= 0f && (me.hp < 100f || legT > 0f || armT > 0f)) healing = 0.001f
+        }
+        if (healing > 0f) {
+            if (moveLen > 0.1f || held || reloadT > 0f) healing = 0f
+            else {
+                healing += dt
+                if (healing >= HEAL_T) {
+                    healing = 0f
+                    me.hp = min(100f, me.hp + 45f)
+                    legT = 0f; armT = 0f
+                    msg = "ПЕРЕВЯЗАН"; msgT = 1.2f
+                }
+            }
+        }
+
         if (regenT > 0f) regenT -= dt
         else if (me.hp < 100f) me.hp = min(100f, me.hp + 1.5f * dt)
         if (me.hitT > 0f) me.hitT -= dt
@@ -246,45 +301,102 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun startReload() {
         reloadT = RELOAD[wpn]
+        healing = 0f
         sfx(SND_CLICK, 0.7f, 0.8f)
     }
 
     private fun swapWeapon() {
         reloadT = 0f
-        wpn = wpn xor 1
+        wpn = (wpn + 1) % 4
         swapT = 0.35f
         fireT = 0.25f
         msg = WNAME[wpn]; msgT = 1.2f
         sfx(SND_CLICK, 0.6f, 1.2f)
     }
 
+    private fun throwGrenade() {
+        grenades--
+        gThrowT = 0.8f
+        val cp = cos(pitch)
+        val dx = sin(yaw) * cp
+        val dy = sin(pitch)
+        val dz = cos(yaw) * cp
+        val sp = 14f
+        grenadeList.add(Grenade(me.x + dx * 0.6f, me.y + eyeH() + dy * 0.6f - 0.2f, me.z + dz * 0.6f,
+            dx * sp, dy * sp + 4f, dz * sp, 2.2f))
+        sfx(SND_CLICK, 0.5f, 0.6f)
+    }
+
+    private fun updateGrenades(dt: Float) {
+        var i = 0
+        while (i < grenadeList.size) {
+            val g = grenadeList[i]
+            g.fuse -= dt
+            g.vy -= 9.8f * dt
+            val nx = g.x + g.vx * dt
+            val nz = g.z + g.vz * dt
+            if (world.inAnyBox(nx, nz, 0f) && g.y < 1.2f) { g.vx *= -0.4f; g.vz *= -0.4f }
+            else { g.x = nx; g.z = nz }
+            g.y += g.vy * dt
+            if (g.y < 0.12f) { g.y = 0.12f; g.vy = -g.vy * 0.35f; g.vx *= 0.7f; g.vz *= 0.7f }
+            if (g.fuse <= 0f) {
+                explode(g.x, g.y, g.z)
+                grenadeList[i] = grenadeList[grenadeList.size - 1]
+                grenadeList.removeAt(grenadeList.size - 1)
+            } else i++
+        }
+    }
+
+    private fun explode(x: Float, y: Float, z: Float) {
+        boomT = 0.5f
+        sfxAt(SND_BOOM, x, z, 1f)
+        for (i in 0 until 26) addPart(x, y + 0.2f, z, rr(-6f, 6f), rr(1f, 7f), rr(-6f, 6f), rr(0.4f, 0.8f), rr(0.15f, 0.3f), 3)
+        for (i in 0 until 16) addPart(x, y + 0.4f, z, rr(-3f, 3f), rr(1f, 4f), rr(-3f, 3f), rr(1.2f, 2.2f), rr(0.3f, 0.5f), 1)
+        for (s in soldiers) {
+            if (s.dead) continue
+            val dx = s.x - x
+            val dz = s.z - z
+            val d = sqrt(dx * dx + dz * dz)
+            if (d < BLAST_R) {
+                val dmg = 140f * (1f - d / BLAST_R)
+                val nx = if (d > 0.01f) dx / d else 0f
+                val nz = if (d > 0.01f) dz / d else 0f
+                hit(s, me, if (s.isPlayer) dmg * 0.6f else dmg, 1, x, y, z, nx, 0.2f, nz)
+            }
+        }
+    }
+
     private fun shoot() {
-        val pistol = wpn == 1
+        val short = wpn == 1 || wpn == 2
         wAmmo[wpn]--
         fireT = FIRE_INT[wpn]
-        recoil = min(1.6f, recoil + (if (pistol) 1.2f else 1f))
+        recoil = min(1.6f, recoil + (when (wpn) { 2 -> 1.8f; 3 -> 1.5f; 1 -> 1.2f; else -> 1f }))
         flashT = 0.05f
+        healing = 0f
         val spreadDeg = (SPREAD[wpn] + moveLen * 0.9f + (if (onGround) 0f else 2.5f)) * (1f - 0.6f * ads) * (1f - 0.3f * crouch)
         val sp = spreadDeg * 0.01745f
-        val yw = yaw + (rf() - 0.5f) * 2f * sp
-        val pt = pitch + (rf() - 0.5f) * 2f * sp
-        val cp = cos(pt)
-        val dx = sin(yw) * cp
-        val dy = sin(pt)
-        val dz = cos(yw) * cp
-        pitch += (0.006f + rf() * 0.004f) * (1f - 0.4f * ads) * (if (pistol) 1.3f else 1f)
+        val ex = me.x
+        val ey = me.y + eyeH()
+        val ez = me.z
+        for (p in 0 until PELLETS[wpn]) {
+            val yw = yaw + (rf() - 0.5f) * 2f * sp
+            val pt = pitch + (rf() - 0.5f) * 2f * sp
+            val cp = cos(pt)
+            fireRay(me, ex, ey, ez, sin(yw) * cp, sin(pt), cos(yw) * cp, DMG[wpn], BSPEED[wpn], short, RANGE[wpn])
+        }
+        val kick = when (wpn) { 2 -> 2.2f; 3 -> 2.6f; else -> 1f }
+        pitch += (0.006f + rf() * 0.004f) * (1f - 0.4f * ads) * kick
         yaw += (rf() - 0.5f) * 0.006f
-        val ex = me.x; val ey = me.y + eyeH(); val ez = me.z
-        fireRay(me, ex, ey, ez, dx, dy, dz, DMG[wpn], BSPEED[wpn], pistol)
         // гильза
         val rx = -cos(yaw); val rz = sin(yaw)
-        addPart(me.x + rx * 0.14f, ey - 0.12f, me.z + rz * 0.14f, rx * 1.8f + rr(-0.3f, 0.3f), rr(1.6f, 2.6f), rz * 1.8f + rr(-0.3f, 0.3f), 0.9f, 0.035f, 2)
-        sfx(SND_SHOT, 0.9f, if (pistol) 1.35f else 0.95f + rf() * 0.1f)
+        if (wpn != 2) addPart(me.x + rx * 0.14f, ex * 0f + ey - 0.12f, me.z + rz * 0.14f, rx * 1.8f + rr(-0.3f, 0.3f), rr(1.6f, 2.6f), rz * 1.8f + rr(-0.3f, 0.3f), 0.9f, 0.035f, 2)
+        sfx(SND_SHOT, 0.9f, if (wpn == 1) 1.35f else if (wpn == 3) 0.7f else 0.95f + rf() * 0.1f)
     }
 
     /** Считает попадание по лучу и ставит пулю в полёт. */
-    private fun fireRay(shooter: Soldier, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float, dmg: Float, speed: Float, pistol: Boolean) {
-        val tw = world.ray(ox, oy, oz, dx, dy, dz, MAX_RANGE)
+    private fun fireRay(shooter: Soldier, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float,
+                        dmg: Float, speed: Float, short: Boolean, range: Float = MAX_RANGE) {
+        val tw = world.ray(ox, oy, oz, dx, dy, dz, range)
         var bestT = tw
         var bestS: Soldier? = null
         var bestPart = 0
@@ -301,7 +413,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         var fin = dmg
         if (bestS != null) fin = dmg * when (bestPart) { 0 -> 3.6f; 1 -> 1f; else -> 0.6f }
         val dist = if (bestS != null) bestT else tw
-        bullets.add(Bullet(ox, oy, oz, dx, dy, dz, dist, speed, shooter, fin, bestS, bestPart, pistol))
+        bullets.add(Bullet(ox, oy, oz, dx, dy, dz, dist, speed, shooter, fin, bestS, bestPart, short, range))
     }
 
     private fun updateBullets(dt: Float) {
@@ -324,7 +436,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val s = b.hitS
         if (s != null) {
             if (!s.dead) hit(s, b.shooter, b.dmg, b.part, px, py, pz, b.dx, b.dy, b.dz)
-        } else if (b.dist < MAX_RANGE - 0.05f) {
+        } else if (b.dist < b.range - 0.05f) {
             for (i in 0 until 4) addPart(px, py, pz, -b.dx * 1.5f + rr(-1.5f, 1.5f), rr(0.5f, 2.5f), -b.dz * 1.5f + rr(-1.5f, 1.5f), rr(0.3f, 0.6f), 0.12f, 1)
             if (b.shooter === me) sfxAt(SND_HIT, px, pz, 0.25f)
         }
@@ -358,6 +470,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             hurtT = 0.7f
             hurtAng = atan2(shooter.x - s.x, shooter.z - s.z) - yaw
             regenT = 6f
+            if (part == 2) legT = 4f
+            else if (part == 1 && rf() < 0.35f) armT = 3f
         } else if (s.hp > 0f) {
             s.tgt = shooter; s.seeT = 1.5f; s.lx = shooter.x; s.lz = shooter.z
         }
@@ -780,6 +894,22 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         partAt(b, -0.05f, -0.1f, -0.05f, 0.07f, 0.07f, 0.4f, 0x4A5238, fl)
     }
 
+    private fun drawShotgun(b: FloatArray, fl: Float) {
+        partAt(b, 0f, 0f, -0.05f, 0.05f, 0.08f, 0.7f, 0x2F2A22, fl)
+        partAt(b, 0f, 0.035f, -0.5f, 0.035f, 0.035f, 0.5f, 0x161616, fl)
+        partAt(b, 0f, -0.03f, -0.3f, 0.06f, 0.05f, 0.18f, 0x5A4630, fl)
+        partAt(b, 0f, -0.02f, 0.42f, 0.05f, 0.11f, 0.3f, 0x5A4630, fl)
+        partAt(b, 0f, -0.11f, 0.15f, 0.05f, 0.12f, 0.06f, 0x2F2A22, fl)
+    }
+
+    private fun drawSniper(b: FloatArray, fl: Float) {
+        partAt(b, 0f, 0.02f, -0.4f, 0.03f, 0.03f, 0.9f, 0x1A1A1A, fl)
+        partAt(b, 0f, 0f, 0.05f, 0.06f, 0.09f, 0.35f, 0x2E3A22, fl)
+        partAt(b, 0f, 0.1f, 0f, 0.05f, 0.05f, 0.22f, 0x101010, fl)
+        partAt(b, 0f, -0.03f, 0.36f, 0.05f, 0.12f, 0.3f, 0x4A5238, fl)
+        partAt(b, 0f, -0.12f, 0.18f, 0.05f, 0.12f, 0.06f, 0x1F1F1F, fl)
+    }
+
     private fun drawPistol(b: FloatArray, fl: Float) {
         partAt(b, 0f, 0.02f, -0.12f, 0.05f, 0.06f, 0.3f, 0x2A2A2A, fl)
         partAt(b, 0f, -0.02f, -0.02f, 0.05f, 0.08f, 0.1f, 0x1F1F1F, fl)
@@ -817,7 +947,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.translate(m1, bx, by, bz)
         Mat.rotX(m2, recoil * 0.05f - 0.6f * rl)
         Mat.mul(m1, m2, base)
-        if (!pistol) drawRifle(base, 0f) else drawPistol(base, 0f)
+        when (wpn) {
+            0 -> drawRifle(base, 0f)
+            1 -> drawPistol(base, 0f)
+            2 -> drawShotgun(base, 0f)
+            else -> drawSniper(base, 0f)
+        }
         if (flashT > 0f) partAt(base, 0f, 0.012f, if (pistol) -0.4f else -0.66f, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
     }
 
@@ -837,9 +972,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     fun render() {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-        val fov = 66f - 30f * ads
+        val fov = 66f - (if (wpn == 3) 50f else 30f) * ads
         Mat.perspective(proj, fov, aspect, 0.12f, 260f)
-        val shake = if (hurtT > 0f) hurtT * 0.02f else 0f
+        val shake = (if (hurtT > 0f) hurtT * 0.02f else 0f) + (if (boomT > 0f) boomT * 0.12f else 0f)
         val cy = yaw + (rf() - 0.5f) * shake
         val cp = pitch + (rf() - 0.5f) * shake
         val bobY = abs(sin(bob * 2f)) * 0.04f * (1f - ads)
@@ -873,14 +1008,24 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             when (p.kind) {
                 0 -> Gfx.cube(m1, p.size, p.size, p.size, 0x7A0A0A)
                 2 -> Gfx.cube(m1, p.size, p.size, p.size, 0xC9A227, 0.1f)
+                3 -> {
+                    val a = p.life / p.maxLife
+                    val sz = p.size * (1.4f - a * 0.6f)
+                    Gfx.cube(m1, sz, sz, sz, if (a > 0.5f) 0xFFA000 else 0xE64A19, 0.25f)
+                }
                 else -> {
                     val a = p.life / p.maxLife
-                    val s = p.size * (1.6f - a)
-                    Gfx.cube(m1, s, s, s, 0xA39D8E)
+                    val sz = p.size * (1.6f - a)
+                    Gfx.cube(m1, sz, sz, sz, 0xA39D8E)
                 }
             }
         }
-        if (!me.dead) drawViewmodel()
+        for (g in grenadeList) {
+            Mat.translate(m1, g.x, g.y, g.z)
+            val red = g.fuse < 0.5f && ((g.fuse * 12f).toInt() % 2 == 0)
+            Gfx.cube(m1, 0.22f, 0.22f, 0.22f, if (red) 0xB71C1C else 0x4B5320, 0.05f)
+        }
+        if (!me.dead && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
     }
 
     init {
