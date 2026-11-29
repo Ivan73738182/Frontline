@@ -1,0 +1,28 @@
+package com.ivangames.frontline
+
+/** Ввод: пишет UI-поток (HudView), читает поток OpenGL. */
+object Input {
+    @Volatile var moveX = 0f
+    @Volatile var moveY = 0f
+    @Volatile var fire = false
+    @Volatile var paused = false
+    @Volatile var evJump = false
+    @Volatile var evReload = false
+    @Volatile var evAds = false
+    @Volatile var evCrouch = false
+    private var lx = 0f
+    private var ly = 0f
+
+    @Synchronized fun addLook(dx: Float, dy: Float) { lx += dx; ly += dy }
+
+    @Synchronized fun takeLook(out: FloatArray) {
+        out[0] = lx; out[1] = ly
+        lx = 0f; ly = 0f
+    }
+
+    fun clear() {
+        moveX = 0f; moveY = 0f; fire = false
+        evJump = false; evReload = false; evAds = false; evCrouch = false
+        takeLook(FloatArray(2))
+    }
+}
