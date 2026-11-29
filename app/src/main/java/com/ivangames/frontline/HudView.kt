@@ -33,10 +33,10 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
     private var running = false
 
     // кнопки: 0 огонь, 1 прицел, 2 прыжок, 3 перезарядка, 4 присесть, 5 меню
-    private val bx = FloatArray(6)
-    private val by = FloatArray(6)
-    private val br = FloatArray(6)
-    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ")
+    private val bx = FloatArray(7)
+    private val by = FloatArray(7)
+    private val br = FloatArray(7)
+    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ", "ОРУЖИЕ")
 
     private fun layout() {
         val w = width.toFloat()
@@ -47,6 +47,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         bx[3] = w - 185f * d; by[3] = h - 110f * d; br[3] = 30f * d
         bx[4] = w - 170f * d; by[4] = h - 45f * d; br[4] = 28f * d
         bx[5] = 36f * d; by[5] = 36f * d; br[5] = 22f * d
+        bx[6] = w - 250f * d; by[6] = h - 45f * d; br[6] = 26f * d
     }
 
     private fun txt(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, al: Paint.Align) {
@@ -66,7 +67,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
     private fun drawBtn(c: Canvas, i: Int, active: Boolean) {
         c.drawCircle(bx[i], by[i], br[i], fill(if (active) 0x88FFFFFF.toInt() else 0x44FFFFFF))
         c.drawCircle(bx[i], by[i], br[i], stroke(0xCCFFFFFF.toInt(), 2.5f * d))
-        val size = if (i == 0) 13f * d else if (i == 3) 7.5f * d else 8.5f * d
+        val size = if (i == 0) 13f * d else if (i == 3 || i == 6) 7.5f * d else 8.5f * d
         txt(c, names[i], bx[i], by[i] + size * 0.35f, size, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
     }
 
@@ -113,12 +114,13 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         txt(c, "" + max(0, game.hp.toInt()), hx + 6f * d, hy + 11f * d, 11f * d, 0xFFFFFFFF.toInt(), Paint.Align.LEFT)
         // патроны
         txt(c, game.ammo.toString() + " / " + game.reserve, w - 20f * d, 34f * d, 18f * d, 0xFFFFFFFF.toInt(), Paint.Align.RIGHT)
+        txt(c, game.weaponName, w - 20f * d, 52f * d, 11f * d, 0xFFFFE082.toInt(), Paint.Align.RIGHT)
         // счёт
         txt(c, "СВОИ " + game.aliveFriends + "   ВРАГИ " + game.aliveEnemies, w / 2f, 24f * d, 15f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         txt(c, "Убито: " + game.kills, w / 2f, 42f * d, 11f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
         if (game.msgT > 0f) txt(c, game.msg, w / 2f, h * 0.3f, 20f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         if (game.reloadT > 0f) {
-            val p = 1f - game.reloadT / Game.RELOAD_T
+            val p = 1f - game.reloadT / game.reloadMax
             rf.set(cx - 50f * d, cy + 40f * d, cx + 50f * d, cy + 46f * d)
             c.drawRoundRect(rf, 3f * d, 3f * d, fill(0x99000000.toInt()))
             rf.set(cx - 50f * d, cy + 40f * d, cx - 50f * d + 100f * d * p, cy + 46f * d)
@@ -144,6 +146,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
             drawBtn(c, 4, game.crouchFlag)
         }
         drawBtn(c, 5, false)
+        if (!game.me.dead && game.state == 0) drawBtn(c, 6, false)
         if (Input.paused) overlay(c, w, h, "ПАУЗА", "", "ПРОДОЛЖИТЬ", "В МЕНЮ")
         else if (game.state == 1) overlay(c, w, h, "ПОБЕДА", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
         else if (game.state == 2) overlay(c, w, h, "ВЫ ПОГИБЛИ", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
@@ -181,6 +184,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (hitBtn(2, x, y)) { Input.evJump = true; return }
         if (hitBtn(3, x, y)) { Input.evReload = true; return }
         if (hitBtn(4, x, y)) { Input.evCrouch = true; return }
+        if (hitBtn(6, x, y)) { Input.evSwap = true; return }
         if (x < width * 0.45f && y > height * 0.2f) {
             if (moveId == -1) { moveId = id; moveBX = x; moveBY = y; Input.moveX = 0f; Input.moveY = 0f }
         } else if (lookId == -1) {

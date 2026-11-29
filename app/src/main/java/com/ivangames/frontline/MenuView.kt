@@ -8,12 +8,14 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 
+/** Главное меню (page 0) и настройки (page 1). */
 class MenuView(ctx: Context, private val onStart: () -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val pt = Paint(Paint.ANTI_ALIAS_FLAG)
     private val prefs = ctx.getSharedPreferences("frontline", Context.MODE_PRIVATE)
     private val btn = Array(3) { RectF() }
     private var pressed = -1
+    private var page = 0
     private val sensNames = arrayOf("НИЗКАЯ", "СРЕДНЯЯ", "ВЫСОКАЯ")
 
     private fun txt(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int) {
@@ -27,6 +29,9 @@ class MenuView(ctx: Context, private val onStart: () -> Unit) : View(ctx) {
         c.drawText(s, x, y, pt)
     }
 
+    private fun labels(): Array<String> = if (page == 0) arrayOf("ИГРАТЬ", "МУЛЬТИПЛЕЕР (СКОРО)", "НАСТРОЙКИ")
+        else arrayOf(Cfg.volLabel(), "ЧУВСТВИТЕЛЬНОСТЬ: " + sensNames[prefs.getInt("sens", 1).coerceIn(0, 2)], "НАЗАД")
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -35,24 +40,25 @@ class MenuView(ctx: Context, private val onStart: () -> Unit) : View(ctx) {
         pt.color = 0xFF2B3320.toInt()
         c.drawRect(0f, h * 0.72f, w, h, pt)
         txt(c, "FRONTLINE", w / 2f, h * 0.22f, minOf(56f * d, h * 0.17f), 0xFFC8B560.toInt())
-        txt(c, "Шутер от первого лица", w / 2f, h * 0.22f + 24f * d, 14f * d, 0xFFB8B8A0.toInt())
-        val bw = minOf(w * 0.5f, 320f * d)
+        val sub = if (page == 0) "Шутер от первого лица" else "Настройки"
+        txt(c, sub, w / 2f, h * 0.22f + 24f * d, 14f * d, 0xFFB8B8A0.toInt())
+        val bw = minOf(w * 0.5f, 340f * d)
         val bh = h * 0.13f
-        val sens = prefs.getInt("sens", 1).coerceIn(0, 2)
-        val labels = arrayOf("В БОЙ", Cfg.volLabel(), "ЧУВСТВИТЕЛЬНОСТЬ: " + sensNames[sens])
+        val lb = labels()
         for (i in 0 until 3) {
             val top = h * 0.4f + i * (bh + 12f * d)
             btn[i].set(w / 2f - bw / 2f, top, w / 2f + bw / 2f, top + bh)
+            val dis = page == 0 && i == 1
             pt.style = Paint.Style.FILL
-            pt.color = if (pressed == i) 0xFF3E4A2E.toInt() else 0xFF2B3320.toInt()
+            pt.color = if (pressed == i) 0xFF3E4A2E.toInt() else if (dis) 0xFF262A22.toInt() else 0xFF2B3320.toInt()
             c.drawRoundRect(btn[i], 14f * d, 14f * d, pt)
             pt.style = Paint.Style.STROKE
             pt.strokeWidth = 3f * d
-            pt.color = 0xFFC8B560.toInt()
+            pt.color = if (dis) 0xFF6B6A58.toInt() else 0xFFC8B560.toInt()
             c.drawRoundRect(btn[i], 14f * d, 14f * d, pt)
-            txt(c, labels[i], w / 2f, btn[i].centerY() + 7f * d, minOf(19f * d, bh * 0.38f), 0xFFFFFFFF.toInt())
+            txt(c, lb[i], w / 2f, btn[i].centerY() + 7f * d, minOf(19f * d, bh * 0.38f), if (dis) 0xFF8A8A78.toInt() else 0xFFFFFFFF.toInt())
         }
-        txt(c, "Рекорд убийств: " + prefs.getInt("best", 0), w / 2f, h - 12f * d, 12f * d, 0xFFB8B8A0.toInt())
+        if (page == 0) txt(c, "Рекорд убийств: " + prefs.getInt("best", 0), w / 2f, h - 12f * d, 12f * d, 0xFFB8B8A0.toInt())
     }
 
     private fun hit(x: Float, y: Float): Int {
@@ -67,10 +73,17 @@ class MenuView(ctx: Context, private val onStart: () -> Unit) : View(ctx) {
                 val p = hit(e.x, e.y)
                 if (p == pressed && p >= 0) {
                     Snd.play(Snd.CLICK, 0.6f)
-                    when (p) {
-                        0 -> onStart()
-                        1 -> Cfg.nextVol(context)
-                        else -> prefs.edit().putInt("sens", (prefs.getInt("sens", 1) + 1) % 3).apply()
+                    if (page == 0) {
+                        when (p) {
+                            0 -> onStart()
+                            2 -> page = 1
+                        }
+                    } else {
+                        when (p) {
+                            0 -> Cfg.nextVol(context)
+                            1 -> prefs.edit().putInt("sens", (prefs.getInt("sens", 1) + 1) % 3).apply()
+                            2 -> page = 0
+                        }
                     }
                 }
                 pressed = -1
@@ -79,5 +92,11 @@ class MenuView(ctx: Context, private val onStart: () -> Unit) : View(ctx) {
             MotionEvent.ACTION_CANCEL -> { pressed = -1; invalidate() }
         }
         return true
+    }
+
+    /** Кнопка «назад» по системной клавише: из настроек в главное меню. */
+    fun back(): Boolean {
+        if (page == 1) { page = 0; invalidate(); return true }
+        return false
     }
 }

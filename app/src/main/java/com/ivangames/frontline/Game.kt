@@ -14,19 +14,36 @@ import kotlin.random.Random
 class Part(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float,
            var life: Float, val maxLife: Float, val size: Float, val kind: Int)
 
+/** Пуля летит видимо от ствола до точки попадания; урон применяется при прилёте. */
+class Bullet(val ox: Float, val oy: Float, val oz: Float,
+             val dx: Float, val dy: Float, val dz: Float,
+             val dist: Float, val speed: Float, val shooter: Soldier,
+             val dmg: Float, val hitS: Soldier?, val part: Int, val pistol: Boolean) {
+    var travel = 0f
+}
+
 class Game(val world: World, private val sensK: Float, private val sfx: (Int, Float, Float) -> Unit) {
     companion object {
-        const val MAG = 30
-        const val RELOAD_T = 2.3f
         const val SND_SHOT = 0
         const val SND_HIT = 2
         const val SND_CLICK = 3
+        const val MAX_RANGE = 250f
+        // 0 автомат, 1 пистолет
+        val MAG = intArrayOf(30, 12)
+        val RES0 = intArrayOf(210, 60)
+        val RELOAD = floatArrayOf(2.3f, 1.4f)
+        val FIRE_INT = floatArrayOf(0.095f, 0.3f)
+        val DMG = floatArrayOf(22f, 30f)
+        val BSPEED = floatArrayOf(340f, 300f)
+        val SPREAD = floatArrayOf(0.25f, 0.12f)
+        val WNAME = arrayOf("АВТОМАТ", "ПИСТОЛЕТ")
     }
 
     private val rnd = Random(System.nanoTime())
     val soldiers = ArrayList<Soldier>()
     lateinit var me: Soldier
     private val parts = ArrayList<Part>()
+    private val bullets = ArrayList<Bullet>()
     private val decX = FloatArray(260)
     private val decZ = FloatArray(260)
     private val decS = FloatArray(260)
@@ -38,10 +55,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     var pitch = 0f
     private var vy = 0f
     var onGround = true
-    var ammo = MAG
-    var reserve = 210
+    var wpn = 0
+    private val wAmmo = IntArray(2)
+    private val wRes = IntArray(2)
     var reloadT = 0f
     private var fireT = 0f
+    private var swapT = 0f
+    private var prevFire = false
     private var flashT = 0f
     private var recoil = 0f
     var ads = 0f
@@ -64,42 +84,53 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     var aliveEnemies = 0
     var time = 0f
 
-    val dbgShots = IntArray(2)
-    val dbgHits = IntArray(2)
-    val dbgSee = IntArray(2)
     private val lookBuf = FloatArray(2)
     private val tmpP = FloatArray(2)
     private val hitOut = IntArray(1)
 
+    val ammo: Int get() = wAmmo[wpn]
+    val reserve: Int get() = wRes[wpn]
+    val reloadMax: Float get() = RELOAD[wpn]
+    val weaponName: String get() = WNAME[wpn]
     val hp: Float get() = me.hp
     val adsOnFlag: Boolean get() = adsOn
     val crouchFlag: Boolean get() = crouchOn
 
-    init { reset() }
-
     private fun rf(): Float = rnd.nextFloat()
     private fun rr(a: Float, b: Float): Float = a + rnd.nextFloat() * (b - a)
+    private fun magOf(s: Soldier): Int = MAG[if (s.pistol) 1 else 0]
+
+    private fun place(s: Soldier) {
+        tmpP[0] = s.x; tmpP[1] = s.z
+        world.resolve(tmpP, 0.5f, 0f)
+        s.x = tmpP[0]; s.z = tmpP[1]
+    }
+
+    private fun newBot(x: Float, z: Float, team: Int, yw: Float): Soldier {
+        val s = Soldier(x, z, team, false)
+        s.yaw = yw
+        s.skin = rnd.nextInt(3)
+        s.think = rf() * 0.3f
+        s.pistol = rf() < 0.3f
+        s.ammo = magOf(s)
+        s.wpT = rr(8f, 14f)
+        place(s)
+        return s
+    }
 
     fun reset() {
-        soldiers.clear(); parts.clear()
+        soldiers.clear(); parts.clear(); bullets.clear()
         decN = 0; decI = 0
         me = Soldier(0f, -95f, 0, true)
         me.yaw = 0f
         soldiers.add(me)
-        for (i in 0 until 6) {
-            val s = Soldier(-17f + i * 7f + rr(-1f, 1f), -92f - rf() * 6f, 0, false)
-            s.yaw = 0f; s.skin = rnd.nextInt(3); s.think = rf() * 0.3f
-            tmpP[0] = s.x; tmpP[1] = s.z; world.resolve(tmpP, 0.5f, 0f); s.x = tmpP[0]; s.z = tmpP[1]
-            soldiers.add(s)
-        }
-        for (i in 0 until 8) {
-            val s = Soldier(-28f + i * 8f + rr(-1f, 1f), 92f + rf() * 6f, 1, false)
-            s.yaw = PIF; s.skin = rnd.nextInt(3); s.think = rf() * 0.3f
-            tmpP[0] = s.x; tmpP[1] = s.z; world.resolve(tmpP, 0.5f, 0f); s.x = tmpP[0]; s.z = tmpP[1]
-            soldiers.add(s)
-        }
+        for (i in 0 until 6) soldiers.add(newBot(-17f + i * 7f + rr(-1f, 1f), -92f - rf() * 6f, 0, 0f))
+        for (i in 0 until 7) soldiers.add(newBot(-28f + i * 8f + rr(-1f, 1f), 92f + rf() * 6f, 1, PIF))
+        wAmmo[0] = MAG[0]; wAmmo[1] = MAG[1]
+        wRes[0] = RES0[0]; wRes[1] = RES0[1]
+        wpn = 0
         yaw = 0f; pitch = 0f; vy = 0f; onGround = true
-        ammo = MAG; reserve = 210; reloadT = 0f; fireT = 0f; flashT = 0f; recoil = 0f
+        reloadT = 0f; fireT = 0f; swapT = 0f; prevFire = false; flashT = 0f; recoil = 0f
         ads = 0f; adsOn = false; crouch = 0f; crouchOn = false
         hurtT = 0f; hitMarkT = 0f; msg = ""; msgT = 0f; kills = 0; state = 0; stateT = 0f
         regenT = 0f; time = 0f
@@ -118,12 +149,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (hitMarkT > 0f) hitMarkT -= dt
         if (flashT > 0f) flashT -= dt
         if (state == 0 && !me.dead) playerUpdate(dt)
-        else { Input.takeLook(lookBuf); Input.evJump = false; Input.evReload = false; Input.evAds = false; Input.evCrouch = false }
+        else {
+            Input.takeLook(lookBuf)
+            Input.evJump = false; Input.evReload = false; Input.evAds = false
+            Input.evCrouch = false; Input.evSwap = false
+        }
         me.yaw = yaw
         for (s in soldiers) if (!s.isPlayer) botUpdate(s, dt)
-        if (me.dead) {
-            me.deadT += dt
-        }
+        if (me.dead) me.deadT += dt
+        updateBullets(dt)
         updateParts(dt)
         var f = 0
         var e = 0
@@ -177,41 +211,60 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (onGround) bob += moveLen * sp * dt * 2.2f
         recoil = max(0f, recoil - dt * 6f)
 
+        // смена оружия
+        if (Input.evSwap) {
+            Input.evSwap = false
+            if (swapT <= 0f) swapWeapon()
+        }
+        if (swapT > 0f) swapT -= dt
+
         // перезарядка
         if (Input.evReload) {
             Input.evReload = false
-            if (reloadT <= 0f && ammo < MAG && reserve > 0) startReload()
+            if (reloadT <= 0f && swapT <= 0f && ammo < MAG[wpn] && reserve > 0) startReload()
         }
         if (reloadT > 0f) {
             reloadT -= dt
             if (reloadT <= 0f) {
-                val take = min(MAG - ammo, reserve)
-                ammo += take; reserve -= take
+                val take = min(MAG[wpn] - wAmmo[wpn], wRes[wpn])
+                wAmmo[wpn] += take; wRes[wpn] -= take
             }
         }
         fireT -= dt
-        if (Input.fire && reloadT <= 0f && fireT <= 0f) {
+        val held = Input.fire
+        val trig = if (wpn == 1) held && !prevFire else held   // пистолет: один выстрел на нажатие
+        prevFire = held
+        if (trig && reloadT <= 0f && fireT <= 0f && swapT <= 0f) {
             if (ammo > 0) shoot()
             else if (reserve > 0) startReload()
             else { fireT = 0.4f; sfx(SND_CLICK, 0.5f, 1f); msg = "НЕТ ПАТРОНОВ"; msgT = 1f }
         }
-        // медленная регенерация
         if (regenT > 0f) regenT -= dt
         else if (me.hp < 100f) me.hp = min(100f, me.hp + 1.5f * dt)
         if (me.hitT > 0f) me.hitT -= dt
     }
 
     private fun startReload() {
-        reloadT = RELOAD_T
+        reloadT = RELOAD[wpn]
         sfx(SND_CLICK, 0.7f, 0.8f)
     }
 
+    private fun swapWeapon() {
+        reloadT = 0f
+        wpn = wpn xor 1
+        swapT = 0.35f
+        fireT = 0.25f
+        msg = WNAME[wpn]; msgT = 1.2f
+        sfx(SND_CLICK, 0.6f, 1.2f)
+    }
+
     private fun shoot() {
-        ammo--
-        fireT = 0.095f
-        recoil = min(1.6f, recoil + 1f)
+        val pistol = wpn == 1
+        wAmmo[wpn]--
+        fireT = FIRE_INT[wpn]
+        recoil = min(1.6f, recoil + (if (pistol) 1.2f else 1f))
         flashT = 0.05f
-        val spreadDeg = (0.25f + moveLen * 0.9f + (if (onGround) 0f else 2.5f)) * (1f - 0.6f * ads) * (1f - 0.3f * crouch)
+        val spreadDeg = (SPREAD[wpn] + moveLen * 0.9f + (if (onGround) 0f else 2.5f)) * (1f - 0.6f * ads) * (1f - 0.3f * crouch)
         val sp = spreadDeg * 0.01745f
         val yw = yaw + (rf() - 0.5f) * 2f * sp
         val pt = pitch + (rf() - 0.5f) * 2f * sp
@@ -219,21 +272,19 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val dx = sin(yw) * cp
         val dy = sin(pt)
         val dz = cos(yw) * cp
-        pitch += (0.006f + rf() * 0.004f) * (1f - 0.4f * ads)
+        pitch += (0.006f + rf() * 0.004f) * (1f - 0.4f * ads) * (if (pistol) 1.3f else 1f)
         yaw += (rf() - 0.5f) * 0.006f
-        fireRay(me, me.x, me.y + eyeH(), me.z, dx, dy, dz, 22f)
-        sfx(SND_SHOT, 0.9f, 0.95f + rf() * 0.1f)
+        val ex = me.x; val ey = me.y + eyeH(); val ez = me.z
+        fireRay(me, ex, ey, ez, dx, dy, dz, DMG[wpn], BSPEED[wpn], pistol)
+        // гильза
+        val rx = -cos(yaw); val rz = sin(yaw)
+        addPart(me.x + rx * 0.14f, ey - 0.12f, me.z + rz * 0.14f, rx * 1.8f + rr(-0.3f, 0.3f), rr(1.6f, 2.6f), rz * 1.8f + rr(-0.3f, 0.3f), 0.9f, 0.035f, 2)
+        sfx(SND_SHOT, 0.9f, if (pistol) 1.35f else 0.95f + rf() * 0.1f)
     }
 
-    private fun sfxAt(id: Int, x: Float, z: Float, base: Float) {
-        val d = hypot(x - me.x, z - me.z)
-        val v = base / (1f + d * 0.06f)
-        if (v > 0.03f) sfx(id, min(1f, v), 0.9f + rf() * 0.2f)
-    }
-
-    private fun fireRay(shooter: Soldier, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float, dmg: Float) {
-        val maxT = 250f
-        val tw = world.ray(ox, oy, oz, dx, dy, dz, maxT)
+    /** Считает попадание по лучу и ставит пулю в полёт. */
+    private fun fireRay(shooter: Soldier, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float, dmg: Float, speed: Float, pistol: Boolean) {
+        val tw = world.ray(ox, oy, oz, dx, dy, dz, MAX_RANGE)
         var bestT = tw
         var bestS: Soldier? = null
         var bestPart = 0
@@ -247,14 +298,42 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val t = raySoldier(s, ox, oy, oz, dx, dy, dz, bestT, hitOut)
             if (t >= 0f && t < bestT) { bestT = t; bestS = s; bestPart = hitOut[0] }
         }
-        val px = ox + dx * bestT; val py = oy + dy * bestT; val pz = oz + dz * bestT
-        if (bestS != null) {
-            val mult = when (bestPart) { 0 -> 3.6f; 1 -> 1f; else -> 0.6f }
-            hit(bestS, shooter, dmg * mult, bestPart, px, py, pz, dx, dy, dz)
-        } else if (tw < maxT) {
-            for (i in 0 until 4) addPart(px, py, pz, -dx * 1.5f + rr(-1.5f, 1.5f), rr(0.5f, 2.5f), -dz * 1.5f + rr(-1.5f, 1.5f), rr(0.3f, 0.6f), 0.12f, 1)
-            if (shooter === me) sfxAt(SND_HIT, px, pz, 0.25f)
+        var fin = dmg
+        if (bestS != null) fin = dmg * when (bestPart) { 0 -> 3.6f; 1 -> 1f; else -> 0.6f }
+        val dist = if (bestS != null) bestT else tw
+        bullets.add(Bullet(ox, oy, oz, dx, dy, dz, dist, speed, shooter, fin, bestS, bestPart, pistol))
+    }
+
+    private fun updateBullets(dt: Float) {
+        var i = 0
+        while (i < bullets.size) {
+            val b = bullets[i]
+            b.travel += b.speed * dt
+            if (b.travel >= b.dist) {
+                bullets[i] = bullets[bullets.size - 1]
+                bullets.removeAt(bullets.size - 1)
+                arrive(b)
+            } else i++
         }
+    }
+
+    private fun arrive(b: Bullet) {
+        val px = b.ox + b.dx * b.dist
+        val py = b.oy + b.dy * b.dist
+        val pz = b.oz + b.dz * b.dist
+        val s = b.hitS
+        if (s != null) {
+            if (!s.dead) hit(s, b.shooter, b.dmg, b.part, px, py, pz, b.dx, b.dy, b.dz)
+        } else if (b.dist < MAX_RANGE - 0.05f) {
+            for (i in 0 until 4) addPart(px, py, pz, -b.dx * 1.5f + rr(-1.5f, 1.5f), rr(0.5f, 2.5f), -b.dz * 1.5f + rr(-1.5f, 1.5f), rr(0.3f, 0.6f), 0.12f, 1)
+            if (b.shooter === me) sfxAt(SND_HIT, px, pz, 0.25f)
+        }
+    }
+
+    private fun sfxAt(id: Int, x: Float, z: Float, base: Float) {
+        val d = hypot(x - me.x, z - me.z)
+        val v = base / (1f + d * 0.06f)
+        if (v > 0.03f) sfx(id, min(1f, v), 0.9f + rf() * 0.2f)
     }
 
     private fun addPart(x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float, life: Float, size: Float, kind: Int) {
@@ -269,9 +348,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun hit(s: Soldier, shooter: Soldier, dmg: Float, part: Int, px: Float, py: Float, pz: Float, dx: Float, dy: Float, dz: Float) {
-        dbgHits[shooter.team]++
         s.hp -= dmg
         s.hitT = 0.12f
+        s.lastHitT = 0f
         val n = if (part == 0) 16 else 9
         for (i in 0 until n) addPart(px, py, pz, dx * rr(0.5f, 3f) + rr(-1.5f, 1.5f), rr(0.3f, 2.8f), dz * rr(0.5f, 3f) + rr(-1.5f, 1.5f), rr(0.5f, 1.0f), rr(0.04f, 0.09f), 0)
         if (shooter === me) { hitMarkT = 0.25f; hitHead = part == 0 }
@@ -280,7 +359,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             hurtAng = atan2(shooter.x - s.x, shooter.z - s.z) - yaw
             regenT = 6f
         } else if (s.hp > 0f) {
-            s.tgt = shooter; s.seeT = 0f; s.lx = shooter.x; s.lz = shooter.z
+            s.tgt = shooter; s.seeT = 1.5f; s.lx = shooter.x; s.lz = shooter.z
         }
         sfxAt(SND_HIT, s.x, s.z, 0.6f)
         if (s.hp <= 0f && !s.dead) die(s, shooter, part)
@@ -303,9 +382,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val p = parts[i]
             p.life -= dt
             p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
-            if (p.kind == 0) {
+            if (p.kind == 0 || p.kind == 2) {
                 p.vy -= 9.8f * dt
-                if (p.y <= 0.02f) { if (rf() < 0.5f) addDecal(p.x, p.z, rr(0.12f, 0.35f)); p.life = 0f }
+                if (p.y <= 0.02f) {
+                    if (p.kind == 0 && rf() < 0.5f) addDecal(p.x, p.z, rr(0.12f, 0.35f))
+                    p.life = 0f
+                }
             } else {
                 p.vx *= 0.96f; p.vz *= 0.96f; p.vy *= 0.96f
             }
@@ -320,25 +402,47 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         s.yaw += if (d > maxStep) maxStep else if (d < -maxStep) -maxStep else d
     }
 
+    /** Видимый враг (луч без препятствий). Если нашёл — hasLos = true. */
     private fun pickTarget(s: Soldier) {
         var best: Soldier? = null
-        var bd = 80f
+        var bd = 85f
         for (t in soldiers) {
             if (t.dead || t.team == s.team) continue
             val dx = t.x - s.x; val dz = t.z - s.z
             val d = hypot(dx, dz)
             if (d >= bd) continue
-            val ox = s.x; val oy = 1.55f; val oz = s.z
-            val tx = t.x; val ty = t.y + 1.2f; val tz = t.z
-            val vx = tx - ox; val vy = ty - oy; val vz = tz - oz
+            val vx = t.x - s.x; val vy = (t.y + 1.2f) - 1.55f; val vz = t.z - s.z
             val l = sqrt(vx * vx + vy * vy + vz * vz)
-            val w = world.ray(ox, oy, oz, vx / l, vy / l, vz / l, l)
+            val w = world.ray(s.x, 1.55f, s.z, vx / l, vy / l, vz / l, l)
             if (w >= l - 0.3f) { best = t; bd = d }
         }
         if (best != null) {
-            dbgSee[s.team]++
-            s.tgt = best; s.seeT = 0.6f; s.lx = best.x; s.lz = best.z
+            s.tgt = best; s.hasLos = true; s.seeT = 1.5f
+            s.lx = best.x; s.lz = best.z
+        } else s.hasLos = false
+    }
+
+    /** Ищет укрытие: точку у препятствия, из которой цель не видна. */
+    private fun findCover(s: Soldier, t: Soldier): Boolean {
+        var best = 1e9f
+        var found = false
+        for (k in 0 until 28) {
+            val a = k * (2f * PIF / 28f) + rr(-0.1f, 0.1f)
+            val r = 2.5f + (k % 4) * 2.5f
+            val cx = s.x + sin(a) * r
+            val cz = s.z + cos(a) * r
+            if (abs(cx) > World.HALF - 2f || abs(cz) > World.HALF - 2f) continue
+            if (world.inAnyBox(cx, cz, 0.5f)) continue
+            if (!world.inAnyBox(cx, cz, 1.3f)) continue
+            val vx = t.x - cx; val vz = t.z - cz; val vy = (t.y + 1.2f) - 1.4f
+            val l = sqrt(vx * vx + vy * vy + vz * vz)
+            if (l < 1f) continue
+            val h = world.ray(cx, 1.4f, cz, vx / l, vy / l, vz / l, l)
+            if (h > l - 0.8f) continue
+            val d = hypot(cx - s.x, cz - s.z)
+            if (d < best) { best = d; s.coverX = cx; s.coverZ = cz; found = true }
         }
+        return found
     }
 
     private fun newWaypoint(s: Soldier) {
@@ -386,6 +490,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         s.walk += s.spd * dt * 2.6f
     }
 
+    private fun startBotReload(s: Soldier) {
+        if (s.reloadT > 0f) return
+        s.reloadT = RELOAD[if (s.pistol) 1 else 0]
+    }
+
     private fun botShoot(s: Soldier, t: Soldier, dist: Float) {
         val ox = s.x + sin(s.yaw) * 0.5f
         val oy = 1.5f
@@ -393,18 +502,47 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         var dx = t.x - ox
         var dy = (t.y + 1.15f) - oy
         var dz = t.z - oz
-        val l = sqrt(dx * dx + dy * dy + dz * dz)
+        var l = sqrt(dx * dx + dy * dy + dz * dz)
         dx /= l; dy /= l; dz /= l
-        val ang = 0.012f + dist * 0.00035f
+        val ang = (if (s.pistol) 0.02f else 0.012f) + dist * 0.00035f
         dx += rr(-ang, ang); dy += rr(-ang, ang); dz += rr(-ang, ang)
-        val l2 = sqrt(dx * dx + dy * dy + dz * dz)
-        dx /= l2; dy /= l2; dz /= l2
+        l = sqrt(dx * dx + dy * dy + dz * dz)
+        dx /= l; dy /= l; dz /= l
         s.flash = 0.05f
-        dbgShots[s.team]++
-        fireRay(s, ox, oy, oz, dx, dy, dz, 9f)
-        sfxAt(SND_SHOT, s.x, s.z, 0.6f)
+        val pi = if (s.pistol) 1 else 0
+        fireRay(s, ox, oy, oz, dx, dy, dz, if (s.pistol) 14f else 9f, BSPEED[pi], s.pistol)
+        sfxAt(SND_SHOT, s.x, s.z, if (s.pistol) 0.5f else 0.6f)
     }
 
+    private fun botFire(s: Soldier, t: Soldier, dist: Float, dt: Float) {
+        s.shootT -= dt
+        if (s.reloadT > 0f) return
+        if (s.ammo <= 0) { startBotReload(s); return }
+        val want = atan2(t.x - s.x, t.z - s.z)
+        val err = abs(normAng(want - s.yaw))
+        if (s.pistol) {
+            if (s.shootT <= 0f && err < 0.15f) {
+                botShoot(s, t, dist)
+                s.ammo--
+                s.shootT = 0.45f + rf() * 0.25f
+            }
+        } else {
+            if (s.burst > 0) {
+                if (s.shootT <= 0f && err < 0.12f) {
+                    botShoot(s, t, dist)
+                    s.ammo--
+                    s.burst--
+                    s.shootT = 0.11f + rf() * 0.03f
+                    if (s.burst == 0) s.pause = 0.7f + rf() * 1.0f
+                }
+            } else {
+                s.pause -= dt
+                if (s.pause <= 0f && err < 0.2f) s.burst = 3 + rnd.nextInt(4)
+            }
+        }
+    }
+
+    /** Ищет укрытие рядом, которое прячет от цели. Возвращает найдено ли. */
     private fun botUpdate(s: Soldier, dt: Float) {
         if (s.dead) {
             s.deadT += dt
@@ -416,51 +554,71 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         if (s.hitT > 0f) s.hitT -= dt
         if (s.flash > 0f) s.flash -= dt
-        if (s.seeT > 0f) s.seeT -= dt
+        s.lastHitT += dt
+        if (s.reloadT > 0f) {
+            s.reloadT -= dt
+            if (s.reloadT <= 0f) s.ammo = magOf(s)
+        }
         s.think -= dt
         if (s.think <= 0f) { s.think = 0.25f + rf() * 0.15f; pickTarget(s) }
         var tgt = s.tgt
-        if (tgt != null && tgt.dead) { s.tgt = null; tgt = null }
+        if (tgt != null && tgt.dead) { s.tgt = null; s.hasLos = false; tgt = null }
         var vx = 0f
         var vz = 0f
         var aimWant = 0f
-        if (tgt != null && s.seeT > 0f) {
+
+        if (tgt != null && s.hasLos) {
+            aimWant = 1f
+            s.seeT = 1.5f
             val dx = tgt.x - s.x; val dz = tgt.z - s.z
             val dist = hypot(dx, dz)
-            val want = atan2(dx, dz)
-            turn(s, want, 5f * dt)
-            val err = abs(normAng(want - s.yaw))
-            aimWant = 1f
-            s.shootT -= dt
-            if (s.burst > 0) {
-                if (s.shootT <= 0f && err < 0.12f) {
-                    botShoot(s, tgt, dist)
-                    s.burst--
-                    s.shootT = 0.11f + rf() * 0.03f
-                    if (s.burst == 0) s.pause = 0.5f + rf() * 1.0f
+            val hurt = s.lastHitT < 1.2f
+            val low = s.hp < 55f || (s.ammo <= 3 && s.reloadT <= 0f)
+            if (s.mode != 2 && (low || (hurt && s.hp < 85f))) {
+                s.mode = if (findCover(s, tgt)) 2 else 1
+                s.coverT = 0f
+            }
+            if (s.mode == 2 && ((s.hp > 80f && !low) || s.coverT > 9f)) s.mode = 1
+            if (s.mode == 2) {
+                s.coverT += dt
+                val cx = s.coverX - s.x; val cz = s.coverZ - s.z
+                val dc = hypot(cx, cz)
+                if (dc > 0.7f) {
+                    vx = cx / dc * 4.2f; vz = cz / dc * 4.2f
+                } else if (s.ammo <= magOf(s) / 2 && s.reloadT <= 0f) {
+                    startBotReload(s)
                 }
             } else {
-                s.pause -= dt
-                if (s.pause <= 0f && err < 0.2f) s.burst = 3 + rnd.nextInt(4)
+                // обход: держится на дистанции и заходит сбоку
+                s.flankT -= dt
+                if (s.flankT <= 0f) { s.flankT = 2f + rf() * 2f; s.flank = if (rnd.nextBoolean()) 1f else -1f }
+                val d = if (s.pistol) 14f else 24f
+                val ang = atan2(s.x - tgt.x, s.z - tgt.z) + s.flank * 0.5f
+                val gx = tgt.x + sin(ang) * d
+                val gz = tgt.z + cos(ang) * d
+                val gdx = gx - s.x; val gdz = gz - s.z
+                val gd = hypot(gdx, gdz)
+                if (gd > 1.2f) { vx = gdx / gd * 3.4f; vz = gdz / gd * 3.4f }
+                if (s.ammo < magOf(s) / 3 && s.reloadT <= 0f) startBotReload(s)
             }
-            s.strafeT -= dt
-            if (s.strafeT <= 0f) { s.strafeT = 1f + rf() * 2f; s.strafe = if (rnd.nextBoolean()) 1f else -1f }
-            val fx = sin(want); val fz = cos(want)
-            val lx = cos(want); val lz = -sin(want)
-            var fw = 0f
-            if (dist > 32f) fw = 3.2f else if (dist < 14f) fw = -2.2f
-            vx = fx * fw + lx * s.strafe * 1.8f
-            vz = fz * fw + lz * s.strafe * 1.8f
-        } else if (tgt != null) {
-            val dx = s.lx - s.x; val dz = s.lz - s.z
-            val dist = hypot(dx, dz)
-            if (dist < 2.5f) { s.tgt = null }
-            else {
-                val want = atan2(dx, dz)
-                turn(s, want, 4f * dt)
-                if (abs(normAng(want - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.4f; vz = cos(s.yaw) * 3.4f }
+            turn(s, atan2(dx, dz), 5f * dt)
+            botFire(s, tgt, dist, dt)
+        } else if (tgt != null && s.seeT > 0f) {
+            // цель пропала из виду: помним, где была
+            s.seeT -= dt
+            if (s.mode == 2) {
+                if (s.seeT <= 0f) s.mode = 0
+            } else {
+                val dx = s.lx - s.x; val dz = s.lz - s.z
+                val dd = hypot(dx, dz)
+                if (dd < 2.5f) { s.tgt = null; s.mode = 0 }
+                else {
+                    turn(s, atan2(dx, dz), 4f * dt)
+                    if (abs(normAng(atan2(dx, dz) - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.4f; vz = cos(s.yaw) * 3.4f }
+                }
             }
         } else {
+            s.tgt = null; s.mode = 0; s.hasLos = false
             s.wpT -= dt
             val dx = s.wpx - s.x; val dz = s.wpz - s.z
             val dd = hypot(dx, dz)
@@ -469,7 +627,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             turn(s, want, 4f * dt)
             if (abs(normAng(want - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.0f; vz = cos(s.yaw) * 3.0f }
         }
-        s.aiming += (aimWant - s.aiming) * min(1f, dt * 8f)
+        s.aiming += (aimWant - s.aiming) * min(1f, dt * 6f)
         botMove(s, vx, vz, dt)
     }
 
@@ -485,6 +643,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private val m4 = FloatArray(16)
     private val base = FloatArray(16)
     private val pm = FloatArray(16)
+    private val lm = FloatArray(16)
+    private val tm = FloatArray(16)
+    private val ry = FloatArray(16)
+    private val rxm = FloatArray(16)
+    private val gb = FloatArray(16)
 
     private fun partAt(b: FloatArray, cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, col: Int, flash: Float) {
         Mat.translate(m1, cx, cy, cz)
@@ -492,13 +655,34 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Gfx.cube(m2, sx, sy, sz, col, flash)
     }
 
-    private fun limb(b: FloatArray, px: Float, py: Float, pz: Float, ang: Float,
-                     cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, col: Int, flash: Float) {
-        Mat.translate(m3, px, py, pz)
-        Mat.rotX(m4, ang)
-        Mat.mul(m3, m4, m3)
-        Mat.mul(b, m3, pm)
-        partAt(pm, cx, cy, cz, sx, sy, sz, col, flash)
+    /** Модель отрезка от (p0) до (p1) в мировых/локальных координатах. Возвращает длину. */
+    private fun segModel(out: FloatArray, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float): Float {
+        val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 1e-5f) return 0f
+        val hor = sqrt(dx * dx + dz * dz)
+        val yw = atan2(dx, dz)
+        val pt = atan2(dy, hor)
+        Mat.translate(tm, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f)
+        Mat.rotY(ry, yw)
+        Mat.rotX(rxm, -pt)
+        Mat.mul(ry, rxm, ry)
+        Mat.mul(tm, ry, out)
+        return len
+    }
+
+    /** Отрезок-рука/ствол в локальных координатах солдата. */
+    private fun seg(b: FloatArray, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, th: Float, col: Int, fl: Float) {
+        val len = segModel(lm, x0, y0, z0, x1, y1, z1)
+        if (len <= 0f) return
+        Mat.mul(b, lm, pm)
+        Gfx.cube(pm, th, th, len, col, fl)
+    }
+
+    private fun joint(b: FloatArray, x: Float, y: Float, z: Float, sz: Float, col: Int, fl: Float) {
+        Mat.translate(lm, x, y, z)
+        Mat.mul(b, lm, pm)
+        Gfx.cube(pm, sz, sz, sz, col, fl)
     }
 
     private val skins = intArrayOf(0xC9A27E, 0xB98B65, 0x8D5E3C)
@@ -518,6 +702,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val helm = if (t0) 0x3C4A2C else 0x4A3F31
         val band = if (t0) 0xE6C229 else 0xC62828
         val pants = if (t0) 0x434C30 else 0x574A37
+        val glove = 0x2A2A2A
         val fl = if (s.hitT > 0f) 0.45f else 0f
         val sw = if (s.dead) 0f else sin(s.walk) * 0.65f * min(1f, s.spd / 3f)
         // ноги
@@ -525,31 +710,91 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         limb(base, -0.12f, 0.85f, 0f, sw, 0f, -0.72f, 0.03f, 0.18f, 0.25f, 0.27f, 0x2A2A2A, fl)
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.3f, 0f, 0.17f, 0.6f, 0.2f, pants, fl)
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.72f, 0.03f, 0.18f, 0.25f, 0.27f, 0x2A2A2A, fl)
-        // торс
+        // торс и голова
         partAt(base, 0f, 1.15f, 0f, 0.52f, 0.62f, 0.3f, uni, fl)
         partAt(base, 0f, 1.2f, 0.01f, 0.55f, 0.38f, 0.34f, vest, fl)
-        // голова и шлем
         partAt(base, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
         partAt(base, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
         partAt(base, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
-        // руки
-        val aimA = -1.35f
-        val relA = -0.35f
-        val armA = if (s.dead) 0.3f else relA + (aimA - relA) * s.aiming + (if (s.aiming < 0.5f) -sw * 0.35f else 0f)
-        limb(base, 0.33f, 1.42f, 0f, armA, 0f, -0.28f, 0f, 0.14f, 0.55f, 0.14f, uni, fl)
-        limb(base, 0.33f, 1.42f, 0f, armA, 0f, -0.58f, 0f, 0.12f, 0.12f, 0.12f, 0x222222, fl)
-        limb(base, -0.33f, 1.42f, 0f, armA - 0.1f, 0f, -0.28f, 0f, 0.14f, 0.55f, 0.14f, uni, fl)
-        limb(base, -0.33f, 1.42f, 0f, armA - 0.1f, 0f, -0.58f, 0f, 0.12f, 0.12f, 0.12f, 0x222222, fl)
-        // повязка на левом плече
         partAt(base, -0.34f, 1.36f, 0f, 0.17f, 0.1f, 0.17f, band, fl)
-        // автомат
-        if (!s.dead) {
-            partAt(base, 0.12f, 1.2f, 0.42f, 0.07f, 0.1f, 0.85f, 0x222222, fl)
-            partAt(base, 0.12f, 1.14f, 0.3f, 0.05f, 0.14f, 0.07f, 0x1A1A1A, fl)
-            if (s.flash > 0f) partAt(base, 0.12f, 1.22f, 0.98f, 0.14f, 0.14f, 0.12f, 0xFFE070, 0.2f)
-        } else {
+        if (s.dead) {
             partAt(base, 0.9f, 0.1f, 0.1f, 0.07f, 0.1f, 0.85f, 0x222222, 0f)
+            return
         }
+        // оружие и руки: плавно переходят из положения «опущено» в «к бою»
+        val a = s.aiming
+        val pistol = s.pistol
+        val bob = sin(s.walk * 2f) * 0.012f * (1f - a)
+        val gx = lerp(if (pistol) 0.22f else 0.2f, if (pistol) 0.14f else 0.12f, a)
+        val gy = lerp(0.98f, if (pistol) 1.3f else 1.25f, a) + bob
+        val gz = lerp(0.2f, if (pistol) 0.22f else 0.25f, a)
+        Mat.translate(m3, gx, gy, gz)
+        Mat.mul(base, m3, gb)
+        if (!pistol) {
+            partAt(gb, 0f, 0f, 0f, 0.09f, 0.1f, 0.8f, 0x2B2B2B, fl)
+            partAt(gb, 0f, 0.01f, 0.5f, 0.03f, 0.03f, 0.25f, 0x111111, fl)
+            partAt(gb, 0f, -0.01f, -0.5f, 0.06f, 0.12f, 0.25f, 0x5A4630, fl)
+            partAt(gb, 0f, -0.12f, 0.08f, 0.05f, 0.18f, 0.08f, 0x1C1C1C, fl)
+        } else {
+            partAt(gb, 0f, 0.02f, 0.1f, 0.05f, 0.06f, 0.3f, 0x2A2A2A, fl)
+            partAt(gb, 0f, -0.07f, -0.02f, 0.05f, 0.14f, 0.07f, 0x1F1F1F, fl)
+        }
+        // правая рука: рукоять
+        val rhx = gx + (if (pistol) 0f else 0.02f)
+        val rhy = gy + (if (pistol) -0.07f else -0.12f)
+        val rhz = gz + (if (pistol) -0.02f else -0.12f)
+        // левая рука: к цевью (к бою) или висит (опущено)
+        val lhxA = gx + (if (pistol) -0.05f else -0.12f)
+        val lhyA = gy + (if (pistol) -0.05f else -0.05f)
+        val lhzA = gz + (if (pistol) 0.12f else 0.28f)
+        val lhxR = -0.28f
+        val lhyR = 0.92f + sin(s.walk) * 0.02f
+        val lhzR = 0.18f
+        val lhx = lerp(lhxR, lhxA, a)
+        val lhy = lerp(lhyR, lhyA, a)
+        val lhz = lerp(lhzR, lhzA, a)
+        val shR = 0.3f; val shY = 1.38f
+        val shL = -0.3f
+        // локти вниз, чтобы руки не были прямыми палками
+        seg(base, shR, shY, 0f, (shR + rhx) * 0.5f, (shY + rhy) * 0.5f - 0.2f, (rhz) * 0.5f, 0.14f, uni, fl)
+        seg(base, (shR + rhx) * 0.5f, (shY + rhy) * 0.5f - 0.2f, rhz * 0.5f, rhx, rhy, rhz, 0.13f, uni, fl)
+        joint(base, rhx, rhy, rhz, 0.12f, glove, fl)
+        seg(base, shL, shY, 0f, (shL + lhx) * 0.5f, (shY + lhy) * 0.5f - 0.2f, lhz * 0.5f, 0.14f, uni, fl)
+        seg(base, (shL + lhx) * 0.5f, (shY + lhy) * 0.5f - 0.2f, lhz * 0.5f, lhx, lhy, lhz, 0.13f, uni, fl)
+        joint(base, lhx, lhy, lhz, 0.12f, glove, fl)
+        if (s.flash > 0f) partAt(gb, 0f, 0.01f, if (pistol) 0.38f else 0.98f, 0.14f, 0.14f, 0.12f, 0xFFE070, 0.2f)
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private fun drawRifle(b: FloatArray, fl: Float) {
+        partAt(b, 0f, 0f, -0.05f, 0.045f, 0.075f, 0.62f, 0x2B2B2B, fl)
+        partAt(b, 0f, 0.012f, -0.46f, 0.02f, 0.02f, 0.3f, 0x111111, fl)
+        partAt(b, 0f, 0.06f, -0.08f, 0.04f, 0.04f, 0.2f, 0x1C1C1C, fl)
+        partAt(b, 0f, -0.075f, -0.02f, 0.03f, 0.09f, 0.06f, 0x1C1C1C, fl)
+        partAt(b, 0f, -0.01f, 0.34f, 0.04f, 0.09f, 0.2f, 0x6B5B3E, fl)
+        partAt(b, 0f, -0.005f, -0.3f, 0.055f, 0.07f, 0.28f, 0x3A3A3A, fl)
+        partAt(b, 0f, -0.07f, 0.2f, 0.07f, 0.08f, 0.1f, 0x8A7B5E, fl)
+        partAt(b, 0f, -0.03f, -0.28f, 0.08f, 0.08f, 0.12f, 0x8A7B5E, fl)
+        partAt(b, 0.05f, -0.12f, 0.36f, 0.07f, 0.07f, 0.3f, 0x4A5238, fl)
+        partAt(b, -0.05f, -0.1f, -0.05f, 0.07f, 0.07f, 0.4f, 0x4A5238, fl)
+    }
+
+    private fun drawPistol(b: FloatArray, fl: Float) {
+        partAt(b, 0f, 0.02f, -0.12f, 0.05f, 0.06f, 0.3f, 0x2A2A2A, fl)
+        partAt(b, 0f, -0.02f, -0.02f, 0.05f, 0.08f, 0.1f, 0x1F1F1F, fl)
+        partAt(b, 0f, -0.1f, 0.02f, 0.05f, 0.16f, 0.08f, 0x1F1F1F, fl)
+        partAt(b, 0f, -0.07f, 0.0f, 0.08f, 0.1f, 0.1f, 0x4A5238, fl)
+        partAt(b, 0f, 0.0f, -0.28f, 0.02f, 0.02f, 0.04f, 0x111111, fl)
+    }
+
+    private fun limb(b: FloatArray, px: Float, py: Float, pz: Float, ang: Float,
+                     cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, col: Int, flash: Float) {
+        Mat.translate(m3, px, py, pz)
+        Mat.rotX(m4, ang)
+        Mat.mul(m3, m4, m3)
+        Mat.mul(b, m3, pm)
+        partAt(pm, cx, cy, cz, sx, sy, sz, col, flash)
     }
 
     private fun drawViewmodel() {
@@ -557,30 +802,37 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.perspective(proj, 58f, aspect, 0.03f, 10f)
         Gfx.begin(proj, 0f, 0f, 0f, 1e5f, 2e5f)
         val a = ads
-        val bx = 0.16f * (1f - a) + sin(bob) * 0.006f * (1f - a)
-        var by = -0.19f * (1f - a) - 0.105f * a + abs(sin(bob * 2f)) * 0.005f * (1f - a)
+        val pistol = wpn == 1
+        val sw = if (swapT > 0f) sin(swapT / 0.35f * PIF) else 0f
+        val px = if (pistol) 0.2f else 0.16f
+        val bx = px * (1f - a) + sin(bob) * 0.006f * (1f - a)
+        var by = (if (pistol) -0.2f else -0.19f) * (1f - a) - 0.105f * a + abs(sin(bob * 2f)) * 0.005f * (1f - a) - 0.25f * sw
         val bz = -0.40f * (1f - a) - 0.27f * a + recoil * 0.045f
         var rl = 0f
         if (reloadT > 0f) {
-            val p = 1f - reloadT / RELOAD_T
+            val p = 1f - reloadT / RELOAD[wpn]
             rl = sin(p * PIF)
             by -= 0.22f * rl
         }
         Mat.translate(m1, bx, by, bz)
         Mat.rotX(m2, recoil * 0.05f - 0.6f * rl)
         Mat.mul(m1, m2, base)
-        val fl = 0f
-        partAt(base, 0f, 0f, -0.05f, 0.045f, 0.075f, 0.62f, 0x2B2B2B, fl)
-        partAt(base, 0f, 0.012f, -0.46f, 0.02f, 0.02f, 0.3f, 0x111111, fl)
-        partAt(base, 0f, 0.06f, -0.08f, 0.04f, 0.04f, 0.2f, 0x1C1C1C, fl)
-        partAt(base, 0f, -0.075f, -0.02f, 0.03f, 0.09f, 0.06f, 0x1C1C1C, fl)
-        partAt(base, 0f, -0.01f, 0.34f, 0.04f, 0.09f, 0.2f, 0x6B5B3E, fl)
-        partAt(base, 0f, -0.005f, -0.3f, 0.055f, 0.07f, 0.28f, 0x3A3A3A, fl)
-        partAt(base, 0f, -0.07f, 0.2f, 0.07f, 0.08f, 0.1f, 0x8A7B5E, fl)
-        partAt(base, 0f, -0.03f, -0.28f, 0.08f, 0.08f, 0.12f, 0x8A7B5E, fl)
-        partAt(base, 0.05f, -0.12f, 0.36f, 0.07f, 0.07f, 0.3f, 0x4A5238, fl)
-        partAt(base, -0.05f, -0.1f, -0.05f, 0.07f, 0.07f, 0.4f, 0x4A5238, fl)
-        if (flashT > 0f) partAt(base, 0f, 0.012f, -0.66f, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
+        if (!pistol) drawRifle(base, 0f) else drawPistol(base, 0f)
+        if (flashT > 0f) partAt(base, 0f, 0.012f, if (pistol) -0.4f else -0.66f, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
+    }
+
+    /** Ставит пулю-трассер: короткий светящийся отрезок позади головы пули. */
+    private fun drawBullets() {
+        for (b in bullets) {
+            val headT = b.travel
+            val tailT = max(0f, headT - (if (b.pistol) 2.2f else 4.5f))
+            val hx = b.ox + b.dx * headT; val hy = b.oy + b.dy * headT; val hz = b.oz + b.dz * headT
+            val tx = b.ox + b.dx * tailT; val ty = b.oy + b.dy * tailT; val tz = b.oz + b.dz * tailT
+            val len = segModel(lm, tx, ty, tz, hx, hy, hz)
+            if (len <= 0.05f) continue
+            val col = if (b.pistol) 0xFFFFFF else 0xFFD54F
+            Gfx.cube(lm, 0.05f, 0.05f, len, col, 0.5f)
+        }
     }
 
     fun render() {
@@ -602,7 +854,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.identity(ident)
         Gfx.begin(vp, ex, ey, ez, 35f, 140f)
         Gfx.draw(world.mesh, ident, 1f, 1f, 1f, 1f, 1f, 1f)
-        // кровь на земле
         for (i in 0 until decN) {
             val dx = decX[i] - ex; val dz = decZ[i] - ez
             if (dx * dx + dz * dz > 4900f) continue
@@ -616,17 +867,23 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (dx * dx + dz * dz > 16900f) continue
             drawSoldier(s)
         }
+        drawBullets()
         for (p in parts) {
-            val a = p.life / p.maxLife
-            if (p.kind == 0) {
-                Mat.translate(m1, p.x, p.y, p.z)
-                Gfx.cube(m1, p.size, p.size, p.size, 0x7A0A0A)
-            } else {
-                Mat.translate(m1, p.x, p.y, p.z)
-                val s = p.size * (1.6f - a)
-                Gfx.cube(m1, s, s, s, 0xA39D8E)
+            Mat.translate(m1, p.x, p.y, p.z)
+            when (p.kind) {
+                0 -> Gfx.cube(m1, p.size, p.size, p.size, 0x7A0A0A)
+                2 -> Gfx.cube(m1, p.size, p.size, p.size, 0xC9A227, 0.1f)
+                else -> {
+                    val a = p.life / p.maxLife
+                    val s = p.size * (1.6f - a)
+                    Gfx.cube(m1, s, s, s, 0xA39D8E)
+                }
             }
         }
         if (!me.dead) drawViewmodel()
+    }
+
+    init {
+        reset()
     }
 }

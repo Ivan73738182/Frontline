@@ -16,8 +16,15 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var flash = 0f
     var skin = 0
     var aiming = 0f
-
-    // ИИ
+    var pistol = false
+    var ammo = 30
+    var reloadT = 0f
+    var mode = 0            // 0 патруль, 1 бой, 2 укрытие
+    var coverX = 0f
+    var coverZ = 0f
+    var coverT = 0f
+    var lastHitT = 99f
+    var hasLos = false
     var tgt: Soldier? = null
     var seeT = 0f
     var think = 0f
@@ -26,8 +33,8 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var burst = 0
     var shootT = 0f
     var pause = 0.5f
-    var strafe = 1f
-    var strafeT = 0f
+    var flank = 1f
+    var flankT = 0f
     var wpx = 0f
     var wpz = 0f
     var wpT = 0f
