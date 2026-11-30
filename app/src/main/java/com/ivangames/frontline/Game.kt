@@ -30,6 +30,8 @@ class Drone(var x: Float, var y: Float, var z: Float, val kind: Int, var t: Floa
     var hp = if (kind == 0) 40f else 25f
     var yaw = 0f; var pitch = 0f
     var revAcc = 0f
+    var team = 0
+    var owner: Soldier? = null
 }
 
 class Game(val world: World, private val sensK: Float, private val sfx: (Int, Float, Float) -> Unit) {
@@ -46,6 +48,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         const val CAP_TARGET = 100f
         const val SCOUT_CD = 25f
         const val KAMI_MAX = 2
+        const val ENEMY_KAMI_MAX = 3
         const val TICKETS = 100
         val BASE_Z = World.HALF * 0.82f
         // 0 автомат, 1 пистолет, 2 дробовик, 3 снайперка
@@ -97,6 +100,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private val goalT = FloatArray(4)
     var scoutCd = 0f
     var kamiLeft = KAMI_MAX
+    private var enemyScoutCd = 30f
+    private var enemyKamiLeft = ENEMY_KAMI_MAX
+    private var enemyKamiCd = 20f
     private var pilot: Drone? = null
     private var pilotPrevFire = false
     val piloting: Boolean get() = pilot != null
@@ -189,6 +195,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
         grenades = GRENADES_MAX; grenadeList.clear()
         drones.clear(); scoutCd = 0f; kamiLeft = KAMI_MAX
+        enemyScoutCd = 30f; enemyKamiLeft = ENEMY_KAMI_MAX; enemyKamiCd = 20f
         pilot = null; pilotPrevFire = false
         ticketsW = TICKETS; ticketsR = TICKETS; stepT = 0f
         for (i in 0 until 4) pickGoal(i)
@@ -236,6 +243,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (me.dead) me.deadT += dt
         updateBullets(dt)
         updateGrenades(dt)
+        enemyLaunch(dt)
         updateDrones(dt)
         updateSquads(dt)
         for (s in soldiers) if (s.revealT > 0f) s.revealT -= dt
@@ -312,12 +320,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
         if (Input.evScout) {
             Input.evScout = false
-            val sc = drones.firstOrNull { it.kind == 0 }
+            val sc = drones.firstOrNull { it.kind == 0 && it.team == 0 }
             if (sc != null) takeControl(sc) else if (scoutCd <= 0f) launchScout()
         }
         if (Input.evKami) {
             Input.evKami = false
-            val km = drones.firstOrNull { it.kind == 1 }
+            val km = drones.firstOrNull { it.kind == 1 && it.team == 0 }
             if (km != null) takeControl(km) else if (kamiLeft > 0) launchKami()
         }
         // перезарядка
@@ -417,13 +425,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
-    private fun explode(x: Float, y: Float, z: Float, who: Soldier, r: Float, dmg0: Float) {
+    private fun explode(x: Float, y: Float, z: Float, who: Soldier, r: Float, dmg0: Float, skipTeam: Int = -1) {
         if (hypot(x - me.x, z - me.z) < 20f) boomT = 0.5f
         sfxAt(SND_BOOM, x, z, 1f)
         for (i in 0 until 26) addPart(x, y + 0.2f, z, rr(-6f, 6f), rr(1f, 7f), rr(-6f, 6f), rr(0.4f, 0.8f), rr(0.15f, 0.3f), 3)
         for (i in 0 until 16) addPart(x, y + 0.4f, z, rr(-3f, 3f), rr(1f, 4f), rr(-3f, 3f), rr(1.2f, 2.2f), rr(0.3f, 0.5f), 1)
         for (s in soldiers) {
-            if (s.dead) continue
+            if (s.dead || s.team == skipTeam) continue
             val dx = s.x - x
             val dz = s.z - z
             val d = sqrt(dx * dx + dz * dz)
@@ -485,9 +493,21 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val t = raySoldier(s, ox, oy, oz, dx, dy, dz, bestT, hitOut)
             if (t >= 0f && t < bestT) { bestT = t; bestS = s; bestPart = hitOut[0] }
         }
+        // дроны другой стороны получают попадание, если они ближе солдата
+        var bestD: Drone? = null
+        for (d in drones) {
+            if (d.team == shooter.team) continue
+            val cx = d.x - ox; val cy = d.y - oy; val cz = d.z - oz
+            val tc = cx * dx + cy * dy + cz * dz
+            if (tc < 0f || tc > bestT) continue
+            val perp = cx * cx + cy * cy + cz * cz - tc * tc
+            if (perp > 0.36f) continue
+            bestT = tc; bestD = d; bestS = null
+        }
+        if (bestD != null) hitDrone(bestD, dmg)
         var fin = dmg
         if (bestS != null) fin = dmg * when (bestPart) { 0 -> 3.6f; 1 -> 1f; else -> 0.6f }
-        val dist = if (bestS != null) bestT else tw
+        val dist = if (bestS != null || bestD != null) bestT else tw
         bullets.add(Bullet(ox, oy, oz, dx, dy, dz, dist, speed, shooter, fin, bestS, bestPart, short, range))
     }
 
@@ -1264,7 +1284,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         sb.append(' ').append(grenadeList.size)
         for (g in grenadeList) sb.append(' ').append(g.x).append(' ').append(g.y).append(' ').append(g.z).append(' ').append(g.fuse)
         sb.append(' ').append(drones.size)
-        for (d in drones) sb.append(' ').append(d.kind).append(' ').append(d.x).append(' ').append(d.y).append(' ').append(d.z).append(' ').append(d.hp)
+        for (d in drones) sb.append(' ').append(d.team).append(' ').append(d.kind).append(' ').append(d.x).append(' ').append(d.y).append(' ').append(d.z).append(' ').append(d.hp)
         sb.append(' ').append(ticketsW).append(' ').append(ticketsR).append(' ').append(state)
         sb.append(' ').append(evList.size)
         for (e in evList) sb.append(' ').append(e[0].toInt()).append(' ').append(e[1]).append(' ').append(e[2]).append(' ').append(e[3])
@@ -1331,9 +1351,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val nD = f().toInt()
         drones.clear()
         repeat(nD) {
-            val k = f().toInt(); val x = f(); val y = f(); val z = f(); val hp = f()
+            val tm = f().toInt(); val k = f().toInt(); val x = f(); val y = f(); val z = f(); val hp = f()
             val dr = Drone(x, y, z, k, 1f)
-            dr.hp = hp
+            dr.hp = hp; dr.team = tm
             drones.add(dr)
         }
         ticketsW = f().toInt(); ticketsR = f().toInt(); state = f().toInt()
@@ -1554,7 +1574,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (firePressed && d.kind == 1) {
             drones.remove(d)
             pilot = null
-            explode(d.x, d.y, d.z, me, 5f, 120f)
+            explode(d.x, d.y, d.z, d.owner ?: me, 5f, 120f, d.team)
         }
     }
 
@@ -1564,6 +1584,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (d !in drones) continue
             var gone = false
             d.t -= dt
+            if (d.team == 1) enemyDroneAI(d)
             val nx = d.x + d.vx * dt
             val ny = d.y + d.vy * dt
             val nz = d.z + d.vz * dt
@@ -1574,22 +1595,22 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 d.revAcc -= dt
                 if (d.revAcc <= 0f) {
                     d.revAcc = 0.25f
-                    for (s in soldiers) if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 45f) s.revealT = 4f
+                    for (s in soldiers) if (!s.dead && s.team != d.team && hypot(s.x - d.x, s.z - d.z) < 45f) s.revealT = 4f
                 }
                 if (d.t <= 0f) gone = true
             } else {
-                // камикадзе: подрыв от стены, земли, врага или по таймеру
+                // камикадзе: подрыв от стены, земли, врага другой стороны или по таймеру
                 var boom = d.t <= 0f || ny < 0.3f || world.inAnyBox(nx, nz, 0.1f)
                 if (!boom) {
                     d.x = nx; d.y = ny; d.z = nz
                     for (s in soldiers) {
-                        if (!s.dead && s.team == 1 && hypot(s.x - d.x, s.z - d.z) < 1.8f && d.y < 2.4f) { boom = true; break }
+                        if (!s.dead && s.team != d.team && hypot(s.x - d.x, s.z - d.z) < 1.8f && d.y < 2.4f) { boom = true; break }
                     }
                 }
                 if (boom) {
                     drones.remove(d)
                     if (pilot === d) pilot = null
-                    explode(d.x, d.y, d.z, me, 5f, 120f)
+                    explode(d.x, d.y, d.z, d.owner ?: me, 5f, 120f, d.team)
                     continue
                 }
             }
@@ -1597,6 +1618,55 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 drones.remove(d)
                 if (pilot === d) pilot = null
             }
+        }
+    }
+
+    /** Вражеский дрон летает сам: разведка держится в 40 м от ближайшего солдата, камикадзе летит в него. */
+    private fun enemyDroneAI(d: Drone) {
+        var tgt: Soldier? = null
+        var bd = Float.MAX_VALUE
+        for (s in soldiers) {
+            if (s.dead || s.team == d.team) continue
+            val dd = hypot(s.x - d.x, s.z - d.z)
+            if (dd < bd) { bd = dd; tgt = s }
+        }
+        val t = tgt
+        if (t == null) { d.vx = 0f; d.vy = 0f; d.vz = 0f; return }
+        if (d.kind == 0) {
+            val l = max(bd, 0.01f)
+            val sp = if (bd > 40f) 9f else 0f
+            d.vx = (t.x - d.x) / l * sp
+            d.vz = (t.z - d.z) / l * sp
+            d.vy = (25f - d.y) * 2f
+        } else {
+            val dx = t.x - d.x; val dy = t.y + 1.2f - d.y; val dz = t.z - d.z
+            val l = max(sqrt(dx * dx + dy * dy + dz * dz), 0.01f)
+            d.vx = dx / l * 14f; d.vy = dy / l * 14f; d.vz = dz / l * 14f
+        }
+    }
+
+    /** Запуск вражеских дронов: разведка раз в 45 с, камикадзе раз в 25 с, не больше одного каждого вида. */
+    private fun enemyLaunch(dt: Float) {
+        if (enemyScoutCd > 0f) enemyScoutCd -= dt
+        if (enemyKamiCd > 0f) enemyKamiCd -= dt
+        if (state != 0) return
+        val reds = soldiers.filter { !it.dead && it.team == 1 }
+        if (reds.isEmpty()) return
+        if (enemyScoutCd <= 0f && drones.none { it.team == 1 && it.kind == 0 }) {
+            val s = reds[(rf() * reds.size).toInt().coerceAtMost(reds.size - 1)]
+            val d = Drone(s.x, 25f, s.z, 0, 60f)
+            d.team = 1; d.owner = s
+            drones.add(d)
+            enemyScoutCd = 45f
+        }
+        if (enemyKamiLeft > 0 && enemyKamiCd <= 0f && drones.none { it.team == 1 && it.kind == 1 }
+            && soldiers.any { !it.dead && it.team == 0 }) {
+            val s = reds[(rf() * reds.size).toInt().coerceAtMost(reds.size - 1)]
+            val d = Drone(s.x, s.y + 1.6f, s.z, 1, 25f)
+            d.team = 1; d.owner = s
+            drones.add(d)
+            enemyKamiLeft--
+            enemyKamiCd = 25f
         }
     }
 
@@ -1611,18 +1681,21 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private fun killDrone(d: Drone) {
         drones.remove(d)
         if (pilot === d) pilot = null
-        if (d.kind == 1) explode(d.x, d.y, d.z, me, 5f, 120f)
+        if (d.kind == 1) explode(d.x, d.y, d.z, d.owner ?: me, 5f, 120f, d.team)
         else for (i in 0 until 14) addPart(d.x, d.y, d.z, rr(-2f, 2f), rr(0f, 3f), rr(-2f, 2f), rr(0.5f, 1f), rr(0.08f, 0.14f), 0)
-        msg = if (d.kind == 0) "РАЗВЕДДРОН СБИТ" else "КАМИКАДЗЕ ПОДОРВАН"
+        val mine = d.team == 0
+        msg = if (d.kind == 0) (if (mine) "НАШ РАЗВЕДДРОН СБИТ" else "ВРАЖЕСКИЙ РАЗВЕДДРОН СБИТ")
+              else (if (mine) "НАШЕ КАМИКАДЗЕ ПОДОРВАНО" else "ВРАЖЕСКОЕ КАМИКАДЗЕ ПОДОРВАНО")
         msgT = 1.6f
     }
 
-    /** Белый дрон, который видит красный бот (без препятствий, до 90 м). */
+    /** Дрон другой стороны, который видит солдат (без препятствий, до 90 м). */
     private fun visibleDrone(s: Soldier): Drone? {
-        if (s.team != 1 || s.dead) return null
+        if (s.dead) return null
         var best: Drone? = null
         var bd = 90f
         for (d in drones) {
+            if (d.team == s.team) continue
             val dd = hypot(d.x - s.x, d.z - s.z)
             if (dd > bd) continue
             val vx = d.x - s.x; val vy = d.y - 1.5f; val vz = d.z - s.z
@@ -1634,7 +1707,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         return best
     }
 
-    /** Бот стреляет по дрону: разброс растёт с дистанцией, попадание, если луч проходит в 0.85 м от центра. */
+    /** Бот стреляет по дрону очередью по наводке: попадание считает fireRay. */
     private fun shootDrone(s: Soldier, d: Drone, dt: Float) {
         val wantYaw = atan2(d.x - s.x, d.z - s.z)
         turn(s, wantYaw, 5f * dt)
@@ -1655,21 +1728,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         s.ammo--
         s.shootT = 0.3f + rf() * 0.2f
         s.flash = 0.05f
-        val wall = world.ray(ox, oy, oz, dx, dy, dz, 400f)
-        fireRay(s, ox, oy, oz, dx, dy, dz, 9f, BSPEED[0], false, MAX_RANGE)
-        val cx = d.x - ox; val cy = d.y - oy; val cz = d.z - oz
-        val tt = cx * dx + cy * dy + cz * dz
-        if (tt > 0f && tt < wall) {
-            val px = cx - dx * tt; val py = cy - dy * tt; val pz = cz - dz * tt
-            if (px * px + py * py + pz * pz < 0.85f * 0.85f) hitDrone(d, 14f)
-        }
+        fireRay(s, ox, oy, oz, dx, dy, dz, 14f, BSPEED[0], false, MAX_RANGE)
         sfxAt(SND_SHOT, s.x, s.z, 0.5f)
     }
 
     private fun drawDrones() {
         for (d in drones) {
             if (d === pilot) continue
-            val body = if (d.kind == 1) 0x33691E else 0x4FC3F7
+            val body = if (d.team == 1) (if (d.kind == 1) 0x8E1B1B else 0xEF5350)
+                       else (if (d.kind == 1) 0x33691E else 0x4FC3F7)
             Mat.translate(m1, d.x, d.y, d.z)
             Gfx.cube(m1, 0.22f, 0.1f, 0.22f, body)
             Mat.translate(m1, d.x, d.y + 0.1f, d.z)
