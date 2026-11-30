@@ -161,7 +161,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
                 drawBtn(c, 4, game.crouchFlag)
             } else {
                 txt(c, if (game.pilotKind == 1) "ОГОНЬ - ПОДРЫВ, ДРОН - ОТПУСТИТЬ" else "ДРОН - ОТПУСТИТЬ", w / 2f, h * 0.22f, 15f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
-                txt(c, "ЛЕВЫЙ СТИК - ПОЛЁТ, ОБЗОР - ПОВОРОТ", w / 2f, h * 0.22f + 20f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
+                txt(c, "ЛЕВЫЙ СТИК - ПОЛЁТ, ОБЗОР - ПОВОРОТ    ПРОЧНОСТЬ ДРОНА: " + game.pilotHp, w / 2f, h * 0.22f + 20f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             }
         }
         drawBtn(c, 5, false)
