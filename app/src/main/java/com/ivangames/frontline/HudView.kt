@@ -117,6 +117,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         rf.set(hx, hy, hx + hw * fr, hy + hh)
         c.drawRoundRect(rf, 5f * d, 5f * d, fill(if (fr > 0.5f) 0xFF66BB6A.toInt() else if (fr > 0.25f) 0xFFFFCA28.toInt() else 0xFFEF5350.toInt()))
         txt(c, "" + max(0, game.hp.toInt()), hx + 6f * d, hy + 11f * d, 11f * d, 0xFFFFFFFF.toInt(), Paint.Align.LEFT)
+        if (game.netInfo.isNotEmpty()) txt(c, game.netInfo, hx, hy + hh + 16f * d, 11f * d, 0xFFFFFFFF.toInt(), Paint.Align.LEFT)
         // патроны
         txt(c, game.ammo.toString() + " / " + game.reserve, w - 20f * d, 34f * d, 18f * d, 0xFFFFFFFF.toInt(), Paint.Align.RIGHT)
         txt(c, game.weaponName, w - 20f * d, 52f * d, 11f * d, 0xFFFFE082.toInt(), Paint.Align.RIGHT)

@@ -63,6 +63,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private val rnd = Random(System.nanoTime())
+    var host: NetHost? = null
+    var client: NetClient? = null
+    var netInfo = ""
+    private var netFrame = 0
+    private var botIdNext = 10
+    private var appliedSnap = ""
+    private val evList = ArrayList<FloatArray>()
     val soldiers = ArrayList<Soldier>()
     lateinit var me: Soldier
     private val parts = ArrayList<Part>()
@@ -156,6 +163,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun newBot(x: Float, z: Float, team: Int, yw: Float): Soldier {
         val s = Soldier(x, z, team, false)
+        s.id = botIdNext++
         s.yaw = yw
         s.skin = rnd.nextInt(3)
         s.think = rf() * 0.3f
@@ -167,9 +175,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     fun reset() {
+        if (client != null) return
         soldiers.clear(); parts.clear(); bullets.clear()
         decN = 0; decI = 0
         me = Soldier(0f, -95f, 0, true)
+        me.id = 0
         me.yaw = 0f
         soldiers.add(me)
         for (i in 0 until 6) soldiers.add(newBot(-17f + i * 7f + rr(-1f, 1f), -92f - rf() * 6f, 0, 0f))
@@ -196,6 +206,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     fun update(dtIn: Float) {
         if (Input.paused) return
         val dt = min(dtIn, 0.05f)
+        if (client != null) { clientUpdate(dt); return }
         time += dt
         if (msgT > 0f) msgT -= dt
         if (hurtT > 0f) hurtT -= dt
@@ -213,7 +224,13 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             Input.evScout = false; Input.evKami = false
         }
         me.yaw = yaw
-        for (s in soldiers) if (!s.isPlayer) botUpdate(s, dt)
+        if (host != null) hostTick()
+        for (s in soldiers) {
+            if (s.isPlayer) continue
+            val rc = s.netCtl
+            if (rc != null) remoteUpdate(s, rc, dt) else botUpdate(s, dt)
+        }
+        if (mp && me.dead) { me.respawnT += dt; if (me.respawnT > 3f) respawnMe() }
         if (me.dead) me.deadT += dt
         updateBullets(dt)
         updateGrenades(dt)
@@ -231,9 +248,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (state == 0 && scoreF >= CAP_TARGET) state = 1
         if (state == 0 && scoreE >= CAP_TARGET) state = 3
         if (state == 0) {
-            if (me.dead) { stateT += dt; if (stateT > 1.4f) state = 2 }
+            if (me.dead) { if (!mp) { stateT += dt; if (stateT > 1.4f) state = 2 } }
             else if (e == 0) { stateT += dt; if (stateT > 1.0f) state = 1 }
         }
+        netSend()
     }
 
     private fun eyeH(): Float = 1.65f - 0.6f * crouch
@@ -444,7 +462,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         // гильза
         val rx = -cos(yaw); val rz = sin(yaw)
         if (wpn != 2) addPart(me.x + rx * 0.14f, ex * 0f + ey - 0.12f, me.z + rz * 0.14f, rx * 1.8f + rr(-0.3f, 0.3f), rr(1.6f, 2.6f), rz * 1.8f + rr(-0.3f, 0.3f), 0.9f, 0.035f, 2)
-        sfx(SND_SHOT, 0.9f, if (wpn == 1) 1.35f else if (wpn == 3) 0.7f else 0.95f + rf() * 0.1f)
+        sfxAt(SND_SHOT, me.x, me.z, 0.9f)
     }
 
     /** Считает попадание по лучу и ставит пулю в полёт. */
@@ -497,6 +515,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun sfxAt(id: Int, x: Float, z: Float, base: Float) {
+        if (host != null && evList.size < 300) evList.add(floatArrayOf(id.toFloat(), x, z, base))
         val d = hypot(x - me.x, z - me.z)
         val v = base / (1f + d * 0.06f)
         if (v > 0.03f) sfx(id, min(1f, v), 0.9f + rf() * 0.2f)
@@ -1059,6 +1078,247 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
+    // ------------------------------------------------------------ сеть
+
+    private val mp: Boolean get() = host != null
+
+    fun setupNet(h: NetHost?, c: NetClient?) {
+        host = h
+        client = c
+        if (c != null) {
+            soldiers.clear(); bullets.clear(); grenadeList.clear(); drones.clear()
+            me = Soldier(0f, 0f, 0, true)
+            me.id = -1
+        }
+    }
+
+    fun netDebug(): String = "soldiers=" + soldiers.size + " me=(" + me.x + "," + me.z + ") id=" + me.id + " state=" + state + " bullets=" + bullets.size + " grenades=" + grenadeList.size + " hp=" + me.hp
+
+    /** Хост: новые клиенты получают бойца, ушедшие — убираются. */
+    private fun hostTick() {
+        val h = host ?: return
+        for (c in h.clients) {
+            if (soldiers.none { it.id == c.slot }) {
+                val s = Soldier(rr(-25f, 25f), -92f - rf() * 6f, 0, false)
+                s.id = c.slot
+                s.netCtl = c.ctl
+                s.ammo = MAG[0]; s.res = RES0[0]
+                place(s)
+                soldiers.add(s)
+                msg = "ИГРОК ПОДКЛЮЧИЛСЯ"; msgT = 2f
+            }
+        }
+        soldiers.removeAll { it.netCtl != null && h.clients.none { c -> c.slot == it.id } }
+    }
+
+    private fun respawnMe() {
+        me.dead = false; me.hp = 100f; me.deadT = 0f; me.pooled = false; me.respawnT = 0f
+        me.x = rr(-20f, 20f); me.z = -95f; me.y = 0f
+        vy = 0f; onGround = true
+        hurtT = 0f; legT = 0f; armT = 0f; healing = 0f; reloadT = 0f
+        wAmmo[wpn] = MAG[wpn]
+        msg = "ВОЗРОЖДЕНИЕ"; msgT = 1.5f
+    }
+
+    private fun respawnRemote(s: Soldier) {
+        s.dead = false; s.hp = 100f; s.deadT = 0f; s.pooled = false; s.respawnT = 0f
+        s.x = rr(-25f, 25f); s.z = -92f - rf() * 6f
+        val wi = if (s.pistol) 1 else 0
+        s.ammo = MAG[wi]; s.res = RES0[wi]; s.reloadT = 0f
+        s.tgt = null; s.hasLos = false
+    }
+
+    /** Удалённый игрок: ходьба, огонь, перезарядка, смена оружия — как у бойца, но по командам клиента. */
+    private fun remoteUpdate(s: Soldier, rc: RemoteCtl, dt: Float) {
+        val f = rc.takeFlags()
+        if (s.dead) {
+            s.deadT += dt; s.respawnT += dt
+            if (s.respawnT > 3f) respawnRemote(s)
+            return
+        }
+        if (s.hitT > 0f) s.hitT -= dt
+        if (s.flash > 0f) s.flash -= dt
+        if (f and F_SWAP != 0) {
+            s.pistol = !s.pistol
+            s.ammo = MAG[if (s.pistol) 1 else 0]
+            s.reloadT = 0f
+        }
+        val wi = if (s.pistol) 1 else 0
+        if (f and F_RELOAD != 0 && s.reloadT <= 0f && s.ammo < MAG[wi] && s.res > 0) s.reloadT = RELOAD[wi]
+        if (s.reloadT > 0f) {
+            s.reloadT -= dt
+            if (s.reloadT <= 0f) {
+                val take = min(MAG[wi] - s.ammo, s.res)
+                s.ammo += take; s.res -= take
+            }
+        }
+        var mx = rc.mx
+        var my = rc.my
+        val len = hypot(mx, my)
+        if (len > 1f) { mx /= len; my /= len }
+        val yw = rc.yaw
+        s.yaw = yw
+        tmpP[0] = s.x + (sin(yw) * my - cos(yw) * mx) * 4.4f * dt
+        tmpP[1] = s.z + (cos(yw) * my + sin(yw) * mx) * 4.4f * dt
+        world.resolve(tmpP, 0.4f, 0f)
+        val moved = hypot(tmpP[0] - s.x, tmpP[1] - s.z)
+        s.x = tmpP[0]; s.z = tmpP[1]
+        s.spd += (moved / dt - s.spd) * min(1f, dt * 8f)
+        s.walk += s.spd * dt * 2.6f
+        s.aiming += (1f - s.aiming) * min(1f, dt * 6f)
+        s.shootT -= dt
+        val trig = if (s.pistol) rc.fire && !s.prevFire else rc.fire
+        s.prevFire = rc.fire
+        if (trig && s.reloadT <= 0f && s.shootT <= 0f) {
+            if (s.ammo > 0) remoteShoot(s, rc)
+            else if (s.res > 0) s.reloadT = RELOAD[wi]
+        }
+    }
+
+    private fun remoteShoot(s: Soldier, rc: RemoteCtl) {
+        val wi = if (s.pistol) 1 else 0
+        s.ammo--
+        s.shootT = FIRE_INT[wi]
+        s.flash = 0.05f
+        val sp = (SPREAD[wi] + (s.spd / 4.4f) * 0.9f) * 0.01745f
+        val yw = rc.yaw + rr(-sp, sp)
+        val pt = rc.pitch + rr(-sp, sp)
+        val cp = cos(pt)
+        fireRay(s, s.x, 1.55f, s.z, sin(yw) * cp, sin(pt), cos(yw) * cp, DMG[wi], BSPEED[wi], wi == 1, RANGE[wi])
+        sfxAt(SND_SHOT, s.x, s.z, 0.8f)
+    }
+
+    /** Хост шлёт снимок раз в два кадра (около 30 раз в секунду). */
+    private fun netSend() {
+        val h = host ?: return
+        netFrame++
+        if (netFrame % 2 == 0) h.snap = buildSnap()
+    }
+
+    private fun buildSnap(): String {
+        val sb = StringBuilder("SNAP ")
+        sb.append(soldiers.size)
+        for (s in soldiers) {
+            sb.append(' ').append(s.id).append(' ').append(s.team)
+            sb.append(' ').append(s.x).append(' ').append(s.z).append(' ').append(s.yaw)
+            sb.append(' ').append(s.hp).append(' ').append(if (s.dead) 1 else 0)
+            sb.append(' ').append(if (s.pistol) 1 else 0).append(' ').append(s.walk)
+            sb.append(' ').append(s.spd).append(' ').append(s.aiming).append(' ').append(s.hitT)
+            sb.append(' ').append(s.flash).append(' ').append(s.ammo).append(' ').append(s.res)
+        }
+        sb.append(' ').append(bullets.size)
+        for (b in bullets) {
+            sb.append(' ').append(b.ox).append(' ').append(b.oy).append(' ').append(b.oz)
+            sb.append(' ').append(b.dx).append(' ').append(b.dy).append(' ').append(b.dz)
+            sb.append(' ').append(b.travel).append(' ').append(b.dist).append(' ').append(b.speed)
+            sb.append(' ').append(if (b.pistol) 1 else 0).append(' ').append(b.range)
+        }
+        sb.append(' ').append(grenadeList.size)
+        for (g in grenadeList) sb.append(' ').append(g.x).append(' ').append(g.y).append(' ').append(g.z).append(' ').append(g.fuse)
+        sb.append(' ').append(drones.size)
+        for (d in drones) sb.append(' ').append(d.kind).append(' ').append(d.x).append(' ').append(d.y).append(' ').append(d.z)
+        for (p in points) sb.append(' ').append(p.cap)
+        sb.append(' ').append(scoreF).append(' ').append(scoreE).append(' ').append(state)
+        sb.append(' ').append(evList.size)
+        for (e in evList) sb.append(' ').append(e[0].toInt()).append(' ').append(e[1]).append(' ').append(e[2]).append(' ').append(e[3])
+        evList.clear()
+        return sb.toString()
+    }
+
+    /** Клиент: разбор снимка хоста (порядок полей совпадает с buildSnap). */
+    private fun applySnap(line: String) {
+        val t = line.split(' ')
+        var i = 1
+        fun f(): Float = t[i++].toFloat()
+        val myId = client?.myId ?: -1
+        val nS = f().toInt()
+        val seen = HashSet<Int>()
+        repeat(nS) {
+            val id = f().toInt()
+            val team = f().toInt()
+            val x = f(); val z = f(); val yaw = f(); val hp = f()
+            val dead = f() > 0.5f
+            val pistol = f() > 0.5f
+            val walk = f(); val spd = f(); val aiming = f(); val hitT = f(); val flash = f()
+            val ammo = f().toInt(); val res = f().toInt()
+            var s = soldiers.firstOrNull { it.id == id }
+            if (s == null) {
+                s = Soldier(x, z, team, false)
+                s.id = id
+                s.yaw = yaw
+                soldiers.add(s)
+            }
+            s.nx = x; s.nz = z; s.nyaw = yaw
+            if (dead && !s.dead) s.deadT = 0f
+            if (!s.dead && !dead) { /* позиция сглаживается в clientUpdate */ }
+            if (s.id == myId && s.x == 0f && s.z == 0f) { s.x = x; s.z = z }
+            s.dead = dead; s.hp = hp; s.pistol = pistol; s.walk = walk; s.spd = spd; s.aiming = aiming
+            if (hitT > 0f) s.hitT = 0.12f
+            if (flash > 0f) s.flash = 0.05f
+            if (id == myId) {
+                me = s
+                wpn = if (pistol) 1 else 0
+                wAmmo[wpn] = ammo; wRes[wpn] = res
+            }
+            seen.add(id)
+        }
+        soldiers.removeAll { it.id !in seen }
+        val nB = f().toInt()
+        bullets.clear()
+        repeat(nB) {
+            val ox = f(); val oy = f(); val oz = f()
+            val dx = f(); val dy = f(); val dz = f()
+            val tr = f(); val dist = f(); val sp = f()
+            val pis = f() > 0.5f
+            val rg = f()
+            val b = Bullet(ox, oy, oz, dx, dy, dz, dist, sp, me, 0f, null, 0, pis, rg)
+            b.travel = tr
+            bullets.add(b)
+        }
+        val nG = f().toInt()
+        grenadeList.clear()
+        repeat(nG) {
+            val x = f(); val y = f(); val z = f(); val fu = f()
+            grenadeList.add(Grenade(x, y, z, 0f, 0f, 0f, fu, null))
+        }
+        val nD = f().toInt()
+        drones.clear()
+        repeat(nD) {
+            val k = f().toInt(); val x = f(); val y = f(); val z = f()
+            drones.add(Drone(x, y, z, k, 1f))
+        }
+        for (p in points) p.cap = f()
+        scoreF = f(); scoreE = f(); state = f().toInt()
+        val nE = f().toInt()
+        repeat(nE) {
+            val id = f().toInt(); val x = f(); val z = f(); val base = f()
+            sfxAt(id, x, z, base)
+        }
+    }
+
+    /** Клиент: своё управление локально, мир — из снимка с плавным сглаживанием. */
+    private fun clientUpdate(dt: Float) {
+        val c = client ?: return
+        if (msgT > 0f) msgT -= dt
+        Input.takeLook(lookBuf)
+        val k = 0.0042f * sensK
+        yaw -= lookBuf[0] * k
+        pitch = (pitch - lookBuf[1] * k).coerceIn(-1.45f, 1.45f)
+        c.aimYaw = yaw
+        c.aimPitch = pitch
+        me.yaw = yaw
+        val line = c.lastSnap
+        if (line.isNotEmpty() && line !== appliedSnap) { appliedSnap = line; applySnap(line) }
+        val k2 = min(1f, dt * 18f)
+        for (s in soldiers) {
+            s.x += (s.nx - s.x) * k2
+            s.z += (s.nz - s.z) * k2
+            if (s !== me) s.yaw += normAng(s.nyaw - s.yaw) * k2
+        }
+        if (me.dead) { msg = "ВЫ ПОГИБЛИ: ВОЗРОЖДЕНИЕ"; msgT = 0.3f }
+        if (c.lost) { msg = "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА"; msgT = 0.3f }
+    }
+
     /** Проекция точки мира в экран: ndc в out[0..1]. false — за камерой или далеко за экраном. */
     fun project(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
         val w = vp[3] * x + vp[7] * y + vp[11] * z + vp[15]
@@ -1098,7 +1358,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             Gfx.cube(m1, s, 0.02f, s * 0.85f, if (s > 0.8f) 0x520808 else 0x6A0C0C)
         }
         for (s in soldiers) {
-            if (s.isPlayer) continue
+            if (s === me) continue
             val dx = s.x - ex; val dz = s.z - ez
             if (dx * dx + dz * dz > 16900f) continue
             drawSoldier(s)

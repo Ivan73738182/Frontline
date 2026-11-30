@@ -44,6 +44,15 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var revealT = 0f
     var gren = 1
     var gCd = 0f
+    // сеть: id игрока/бота, ресурс патронов, возрождение, цель интерполяции на клиенте
+    var id = -1
+    var res = 180
+    var respawnT = 0f
+    var prevFire = false
+    var nx = 0f
+    var nz = 0f
+    var nyaw = 0f
+    var netCtl: RemoteCtl? = null
 }
 
 /**

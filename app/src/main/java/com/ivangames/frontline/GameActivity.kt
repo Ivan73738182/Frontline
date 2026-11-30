@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import android.widget.FrameLayout
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -14,6 +15,8 @@ class GameActivity : Activity() {
     private lateinit var gl: GLSurfaceView
     private lateinit var game: Game
     private var lastNs = 0L
+    private var netHost: NetHost? = null
+    private var netClient: NetClient? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -24,6 +27,27 @@ class GameActivity : Activity() {
         val sensK = floatArrayOf(0.6f, 1f, 1.5f)[prefs.getInt("sens", 1).coerceIn(0, 2)]
         val world = World(System.nanoTime().toInt())
         game = Game(world, sensK) { id, v, r -> Snd.play(id, v, r) }
+        // режим: 0 одиночная, 1 хост LAN, 2 клиент LAN
+        val mode = intent.getIntExtra("mode", 0)
+        try {
+            if (mode == 1) {
+                val h = NetHost(NET_PORT)
+                h.start()
+                netHost = h
+                game.setupNet(h, null)
+                game.netInfo = "ХОСТ " + localIp() + ":" + NET_PORT
+            } else if (mode == 2) {
+                val ip = intent.getStringExtra("ip") ?: ""
+                val c = NetClient(ip, NET_PORT)
+                c.start()
+                netClient = c
+                game.setupNet(null, c)
+                game.netInfo = "ПОДКЛЮЧЕНО К " + ip
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Сеть недоступна: " + e.message, Toast.LENGTH_LONG).show()
+            finish()
+        }
         Input.clear()
         Input.paused = false
         gl = GLSurfaceView(this)
@@ -57,6 +81,12 @@ class GameActivity : Activity() {
             if (act == 1) { gl.queueEvent { game.reset() } } else finish()
         })
         setContentView(root)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        netHost?.close()
+        netClient?.close()
     }
 
     override fun onResume() {
