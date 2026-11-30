@@ -17,6 +17,7 @@ class MenuActivity : Activity() {
             { startActivity(Intent(this, GameActivity::class.java).putExtra("mode", 1)) },
             { ip -> startActivity(Intent(this, GameActivity::class.java).putExtra("mode", 2).putExtra("ip", ip)) })
         setContentView(mv)
+        goImmersive()
     }
 
     @Deprecated("Deprecated in Java")
@@ -24,9 +25,14 @@ class MenuActivity : Activity() {
         if (!mv.back()) super.onBackPressed()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) goImmersive()
+    }
+
     override fun onResume() {
         super.onResume()
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+        goImmersive()
         mv.invalidate()
     }
 }
