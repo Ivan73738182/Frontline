@@ -35,24 +35,25 @@ attribute vec3 aPos;
 attribute vec3 aNrm;
 attribute vec3 aCol;
 varying vec3 vCol;
-varying float vFog;
+varying vec3 vRel;
 void main() {
   vec4 wp = uM * vec4(aPos * uScale, 1.0);
   gl_Position = uVP * wp;
   vec3 n = normalize((uM * vec4(aNrm, 0.0)).xyz);
   float l = max(dot(n, normalize(vec3(0.35, 0.85, 0.4))), 0.0);
   vCol = aCol * uTint * (0.42 + 0.62 * l);
-  float d = length(wp.xyz - uCam);
-  vFog = clamp((d - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+  vRel = wp.xyz - uCam;
 }
 """
     private const val FS = """
 precision mediump float;
 uniform vec3 uFogCol;
+uniform vec2 uFog;
 varying vec3 vCol;
-varying float vFog;
+varying vec3 vRel;
 void main() {
-  gl_FragColor = vec4(mix(vCol, uFogCol, vFog), 1.0);
+  float f = clamp((length(vRel) - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+  gl_FragColor = vec4(mix(vCol, uFogCol, f), 1.0);
 }
 """
 

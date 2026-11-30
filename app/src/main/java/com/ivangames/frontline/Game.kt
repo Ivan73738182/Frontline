@@ -1064,7 +1064,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         ballAt(upM, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
         ballAt(upM, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
         ballAt(upM, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
-        partAt(upM, -0.34f, 1.36f, 0f, 0.17f, 0.1f, 0.17f, band, fl)
+        ballAt(upM, 0f, 1.5f, 0f, 0.2f, 0.2f, 0.2f, skins[s.skin], fl)
+        ballAt(upM, 0.3f, 1.38f, 0.05f, 0.22f, 0.22f, 0.22f, uni, fl)
+        ballAt(upM, -0.3f, 1.38f, 0.05f, 0.22f, 0.22f, 0.22f, uni, fl)
         if (s.dead) {
             partAt(base, 0.9f, 0.1f, 0.1f, 0.07f, 0.1f, 0.85f, 0x222222, 0f)
             return
@@ -1108,6 +1110,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         seg(upM, shL[0], shL[1], shL[2], elL[0], elL[1], elL[2], 0.14f, uni, fl)
         seg(upM, elL[0], elL[1], elL[2], lh[0], lh[1], lh[2], 0.13f, uni, fl)
         joint(upM, lh[0], lh[1], lh[2], 0.12f, glove, fl)
+        // таз: соединяет торс и ноги
+        ballAt(base, 0f, 0.98f, 0f, 0.5f, 0.3f, 0.3f, pants, fl)
+        // повязка на левом плече (лента команды)
+        val b0x = shL[0] + (elL[0] - shL[0]) * 0.25f; val b0y = shL[1] + (elL[1] - shL[1]) * 0.25f; val b0z = shL[2] + (elL[2] - shL[2]) * 0.25f
+        val b1x = shL[0] + (elL[0] - shL[0]) * 0.45f; val b1y = shL[1] + (elL[1] - shL[1]) * 0.45f; val b1z = shL[2] + (elL[2] - shL[2]) * 0.45f
+        seg(upM, b0x, b0y, b0z, b1x, b1y, b1z, 0.16f, band, fl)
         if (s.flash > 0f) partAt(gb, 0f, 0.01f, if (pistol) 0.38f else 0.98f, 0.14f, 0.14f, 0.12f, 0xFFE070, 0.2f)
     }
 
