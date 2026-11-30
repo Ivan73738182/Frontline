@@ -962,6 +962,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             }
         }
         s.aiming += (aimWant - s.aiming) * min(1f, dt * 6f)
+        s.sling += ((if (!s.pistol && s.mode == 0 && !s.dead) 1f else 0f) - s.sling) * min(1f, dt * 3f)
         steer(s, vx, vz)
         botMove(s, steerOut[0], steerOut[1], dt)
     }
@@ -1075,9 +1076,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         // перезарядка: оружие опускается к груди, левая рука тянется к магазину
         val rl = if (s.reloadT > 0f) sin((1f - s.reloadT / RELOAD[if (pistol) 1 else 0]).coerceIn(0f, 1f) * 3.14159f) else 0f
         // оружие всегда перед грудью: в спокойной стойке чуть ниже, в прицеле выше
-        val gx = lerp(if (pistol) 0.16f else 0.1f, if (pistol) 0.14f else 0.05f, a) - 0.05f * rl
-        val gy = lerp(1.12f, if (pistol) 1.3f else 1.27f, a) + bob - 0.22f * rl
-        val gz = lerp(0.3f, if (pistol) 0.22f else 0.25f, a) + 0.12f * rl
+        // винтовка за спиной при патруле: sl = 1, в бою или у прицела уходит к груди
+        val sl = s.sling * (1f - a)
+        val gx = lerp(lerp(if (pistol) 0.16f else 0.1f, if (pistol) 0.14f else 0.05f, a) - 0.05f * rl, 0.12f, sl)
+        val gy = lerp(lerp(1.12f, if (pistol) 1.3f else 1.27f, a) + bob - 0.22f * rl, 1.32f, sl)
+        val gz = lerp(lerp(0.3f, if (pistol) 0.22f else 0.25f, a) + 0.12f * rl, -0.4f, sl)
         Mat.translate(m3, gx, gy, gz)
         Mat.mul(upM, m3, gb)
         if (!pistol) {
@@ -1090,9 +1093,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             partAt(gb, 0f, -0.07f, -0.02f, 0.05f, 0.14f, 0.07f, 0x1F1F1F, fl)
         }
         // руки: правая на рукояти, левая на цевье; локти считаются от плеча до кисти (два сегмента по 0.3 м)
-        val rh = floatArrayOf(gx, gy + (if (pistol) -0.07f else -0.12f), gz + (if (pistol) 0.0f else 0.08f))
+        val rh0 = floatArrayOf(gx, gy + (if (pistol) -0.07f else -0.12f), gz + (if (pistol) 0.0f else 0.08f))
+        val rh = floatArrayOf(lerp(rh0[0], 0.25f, sl), lerp(rh0[1], 1.0f, sl), lerp(rh0[2], -0.2f, sl))
         val lhAim = floatArrayOf(gx, gy + (if (pistol) -0.1f else -0.04f) - 0.14f * rl, gz + (if (pistol) 0.06f else 0.3f))
-        val lh = floatArrayOf(lhAim[0], lhAim[1] + sin(s.walk) * 0.008f, lhAim[2])
+        val lh0 = floatArrayOf(lhAim[0], lhAim[1] + sin(s.walk) * 0.008f, lhAim[2])
+        val lh = floatArrayOf(lerp(lh0[0], -0.25f, sl), lerp(lh0[1], 0.95f, sl), lerp(lh0[2], 0.0f, sl))
         val shR = floatArrayOf(0.3f, 1.38f, 0.05f)
         val shL = floatArrayOf(-0.3f, 1.38f, 0.05f)
         val elR = bendElbow(shR, rh, 1f)
@@ -1357,6 +1362,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         s.spd += (moved / dt - s.spd) * min(1f, dt * 8f)
         s.walk += s.spd * dt * 2.6f
         s.aiming += (1f - s.aiming) * min(1f, dt * 6f)
+        s.sling += ((if (!s.pistol && s.mode == 0 && !s.dead) 1f else 0f) - s.sling) * min(1f, dt * 3f)
         s.shootT -= dt
         val trig = if (s.pistol) rc.fire && !s.prevFire else rc.fire
         s.prevFire = rc.fire

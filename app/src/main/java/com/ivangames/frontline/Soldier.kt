@@ -16,6 +16,7 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var flash = 0f
     var skin = 0
     var aiming = 0f
+    var sling = 0f          // 1 = винтовка за спиной (патруль)
     var pistol = false
     var ammo = 30
     var reloadT = 0f
