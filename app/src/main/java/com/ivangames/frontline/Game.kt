@@ -1266,7 +1266,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         vy = 0f; onGround = true
         kamiLeft = KAMI_MAX; scoutCd = 0f
         hurtT = 0f; legT = 0f; armT = 0f; healing = 0f; reloadT = 0f
-        wAmmo[wpn] = MAG[wpn]
+        // после возрождения полный запас: магазины и резерв всех видов оружия, гранаты
+        for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
+        grenades = GRENADES_MAX
         msg = "ВОЗРОЖДЕНИЕ"; msgT = 1.5f
     }
 
