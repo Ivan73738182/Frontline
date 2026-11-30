@@ -922,7 +922,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val uni = if (t0) 0x56623D else 0x6F5E45
         val vest = if (t0) 0x2F3626 else 0x3C3326
         val helm = if (t0) 0x3C4A2C else 0x4A3F31
-        val band = if (t0) 0xE6C229 else 0xC62828
+        val band = if (t0) 0xFFFFFF else 0xC62828
         val pants = if (t0) 0x434C30 else 0x574A37
         val glove = 0x2A2A2A
         val fl = if (s.hitT > 0f) 0.45f else 0f
@@ -947,7 +947,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val a = s.aiming
         val pistol = s.pistol
         val bob = sin(s.walk * 2f) * 0.012f * (1f - a)
-        val gx = lerp(if (pistol) 0.22f else 0.2f, if (pistol) 0.14f else 0.12f, a)
+        val gx = lerp(if (pistol) 0.22f else 0.2f, if (pistol) 0.14f else 0.05f, a)
         val gy = lerp(0.98f, if (pistol) 1.3f else 1.25f, a) + bob
         val gz = lerp(0.2f, if (pistol) 0.22f else 0.25f, a)
         Mat.translate(m3, gx, gy, gz)
@@ -962,13 +962,14 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             partAt(gb, 0f, -0.07f, -0.02f, 0.05f, 0.14f, 0.07f, 0x1F1F1F, fl)
         }
         // правая рука: рукоять
-        val rhx = gx + (if (pistol) 0f else 0.02f)
+        // правая рука на рукояти, левая на цевье (ствол смотрит вдоль +Z локальной модели)
+        val rhx = gx
         val rhy = gy + (if (pistol) -0.07f else -0.12f)
-        val rhz = gz + (if (pistol) -0.02f else -0.12f)
+        val rhz = gz + (if (pistol) 0.0f else 0.08f)
         // левая рука: к цевью (к бою) или висит (опущено)
-        val lhxA = gx + (if (pistol) -0.05f else -0.12f)
-        val lhyA = gy + (if (pistol) -0.05f else -0.05f)
-        val lhzA = gz + (if (pistol) 0.12f else 0.28f)
+        val lhxA = gx
+        val lhyA = gy + (if (pistol) -0.1f else -0.04f)
+        val lhzA = gz + (if (pistol) 0.06f else 0.3f)
         val lhxR = -0.28f
         val lhyR = 0.92f + sin(s.walk) * 0.02f
         val lhzR = 0.18f
