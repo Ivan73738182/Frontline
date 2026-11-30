@@ -1011,17 +1011,23 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val len = segModel(lm, x0, y0, z0, x1, y1, z1)
         if (len <= 0f) return
         Mat.mul(b, lm, pm)
-        Gfx.cube(pm, th, th, len, col, fl)
+        Gfx.cyl(pm, th, th, len, col, fl)
     }
 
     private fun joint(b: FloatArray, x: Float, y: Float, z: Float, sz: Float, col: Int, fl: Float) {
         Mat.translate(lm, x, y, z)
         Mat.mul(b, lm, pm)
-        Gfx.cube(pm, sz, sz, sz, col, fl)
+        Gfx.ball(pm, sz, sz, sz, col, fl)
     }
 
     private val skins = intArrayOf(0xC9A27E, 0xB98B65, 0x8D5E3C)
     private val upM = FloatArray(16)
+
+    private fun ballAt(b: FloatArray, cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, col: Int, flash: Float) {
+        Mat.translate(m1, cx, cy, cz)
+        Mat.mul(b, m1, m2)
+        Gfx.ball(m2, sx, sy, sz, col, flash)
+    }
 
     private fun drawSoldier(s: Soldier) {
         val frac = if (s.dead) min(1f, s.deadT / 0.45f) else 0f
@@ -1052,11 +1058,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.3f, 0f, 0.17f, 0.6f, 0.2f, pants, fl)
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.72f, 0.03f, 0.18f, 0.25f, 0.27f, 0x2A2A2A, fl)
         // торс и голова
-        partAt(upM, 0f, 1.15f, 0f, 0.52f, 0.62f, 0.3f, uni, fl)
-        partAt(upM, 0f, 1.2f, 0.01f, 0.55f, 0.38f, 0.34f, vest, fl)
-        partAt(upM, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
-        partAt(upM, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
-        partAt(upM, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
+        ballAt(upM, 0f, 1.15f, 0f, 0.52f, 0.62f, 0.3f, uni, fl)
+        ballAt(upM, 0f, 1.2f, 0.01f, 0.55f, 0.38f, 0.34f, vest, fl)
+        ballAt(upM, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
+        ballAt(upM, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
+        ballAt(upM, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
         partAt(upM, -0.34f, 1.36f, 0f, 0.17f, 0.1f, 0.17f, band, fl)
         if (s.dead) {
             partAt(base, 0.9f, 0.1f, 0.1f, 0.07f, 0.1f, 0.85f, 0x222222, 0f)
@@ -1186,7 +1192,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.rotX(m4, ang)
         Mat.mul(m3, m4, m3)
         Mat.mul(b, m3, pm)
-        partAt(pm, cx, cy, cz, sx, sy, sz, col, flash)
+        ballAt(pm, cx, cy, cz, sx, sy, sz, col, flash)
     }
 
     /** Где лежат руки на оружии (смещение от точки крепления): правая на рукояти, левая на цевье. */

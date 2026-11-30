@@ -21,6 +21,8 @@ object Gfx {
     private var uFog = 0
     private var uFogCol = 0
     private lateinit var cubeMesh: Mesh
+    private lateinit var ballMesh: Mesh
+    private lateinit var cylMesh: Mesh
 
     private const val VS = """
 uniform mat4 uVP;
@@ -85,6 +87,10 @@ void main() {
         mb.box(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 0xFFFFFF, 0f)
         cubeMesh = Mesh(mb.toArray())
         cubeMesh.upload()
+        val sb = MeshBuilder(); sb.sphere()
+        ballMesh = Mesh(sb.toArray()); ballMesh.upload()
+        val cb = MeshBuilder(); cb.cylZ()
+        cylMesh = Mesh(cb.toArray()); cylMesh.upload()
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glClearColor(FOG_R, FOG_G, FOG_B, 1f)
     }
@@ -109,6 +115,22 @@ void main() {
         GLES20.glUniform3f(uScale, sx, sy, sz)
         GLES20.glUniform3f(uTint, r, g, b)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.count)
+    }
+
+    /** Эллипсоид полного размера sx×sy×sz. */
+    fun ball(mdl: FloatArray, sx: Float, sy: Float, sz: Float, col: Int, flash: Float = 0f) {
+        val r = ((col shr 16) and 255) / 255f + flash
+        val g = ((col shr 8) and 255) / 255f + flash
+        val b = (col and 255) / 255f + flash
+        draw(ballMesh, mdl, sx, sy, sz, r, g, b)
+    }
+
+    /** Цилиндр вдоль Z: диаметр sx (= sy), длина sz. */
+    fun cyl(mdl: FloatArray, sx: Float, sy: Float, sz: Float, col: Int, flash: Float = 0f) {
+        val r = ((col shr 16) and 255) / 255f + flash
+        val g = ((col shr 8) and 255) / 255f + flash
+        val b = (col and 255) / 255f + flash
+        draw(cylMesh, mdl, sx, sy, sz, r, g, b)
     }
 
     /** Куб единичного размера, цвет 0xRRGGBB, flash — добавка белого. */

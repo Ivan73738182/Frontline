@@ -59,6 +59,37 @@ class MeshBuilder(private val rnd: Random = Random(1)) {
         }
     }
 
+    /** Сфера радиуса 0.5 (полный размер 1). */
+    fun sphere(lat: Int = 8, lon: Int = 12) {
+        fun pt(t: Float, p: Float): FloatArray =
+            floatArrayOf(0.5f * sin(t) * cos(p), 0.5f * cos(t), 0.5f * sin(t) * sin(p))
+        for (i in 0 until lat) for (j in 0 until lon) {
+            val t0 = PIF * i / lat; val t1 = PIF * (i + 1) / lat
+            val p0 = 2f * PIF * j / lon; val p1 = 2f * PIF * (j + 1) / lon
+            val a0 = pt(t0, p0); val b0 = pt(t1, p0); val c0 = pt(t1, p1); val d0 = pt(t0, p1)
+            v(a0[0], a0[1], a0[2], a0[0] * 2f, a0[1] * 2f, a0[2] * 2f, 1f, 1f, 1f)
+            v(b0[0], b0[1], b0[2], b0[0] * 2f, b0[1] * 2f, b0[2] * 2f, 1f, 1f, 1f)
+            v(c0[0], c0[1], c0[2], c0[0] * 2f, c0[1] * 2f, c0[2] * 2f, 1f, 1f, 1f)
+            v(a0[0], a0[1], a0[2], a0[0] * 2f, a0[1] * 2f, a0[2] * 2f, 1f, 1f, 1f)
+            v(c0[0], c0[1], c0[2], c0[0] * 2f, c0[1] * 2f, c0[2] * 2f, 1f, 1f, 1f)
+            v(d0[0], d0[1], d0[2], d0[0] * 2f, d0[1] * 2f, d0[2] * 2f, 1f, 1f, 1f)
+        }
+    }
+
+    /** Цилиндр радиуса 0.5, длина 1 вдоль Z, с крышками. */
+    fun cylZ(sides: Int = 10) {
+        for (i in 0 until sides) {
+            val a0 = 2f * PIF * i / sides; val a1 = 2f * PIF * (i + 1) / sides
+            val x0 = 0.5f * cos(a0); val y0 = 0.5f * sin(a0)
+            val x1 = 0.5f * cos(a1); val y1 = 0.5f * sin(a1)
+            val nx0 = cos(a0); val ny0 = sin(a0); val nx1 = cos(a1); val ny1 = sin(a1)
+            v(x0, y0, -0.5f, nx0, ny0, 0f, 1f, 1f, 1f); v(x1, y1, -0.5f, nx1, ny1, 0f, 1f, 1f, 1f); v(x1, y1, 0.5f, nx1, ny1, 0f, 1f, 1f, 1f)
+            v(x0, y0, -0.5f, nx0, ny0, 0f, 1f, 1f, 1f); v(x1, y1, 0.5f, nx1, ny1, 0f, 1f, 1f, 1f); v(x0, y0, 0.5f, nx0, ny0, 0f, 1f, 1f, 1f)
+            v(0f, 0f, 0.5f, 0f, 0f, 1f, 1f, 1f, 1f); v(x0, y0, 0.5f, 0f, 0f, 1f, 1f, 1f, 1f); v(x1, y1, 0.5f, 0f, 0f, 1f, 1f, 1f, 1f)
+            v(0f, 0f, -0.5f, 0f, 0f, -1f, 1f, 1f, 1f); v(x1, y1, -0.5f, 0f, 0f, -1f, 1f, 1f, 1f); v(x0, y0, -0.5f, 0f, 0f, -1f, 1f, 1f, 1f)
+        }
+    }
+
     fun toArray(): FloatArray = a.copyOf(n)
 }
 
