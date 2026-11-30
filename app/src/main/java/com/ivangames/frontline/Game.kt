@@ -1558,7 +1558,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         Mat.lookAt(view, ex, ey, ez, ex + fx, ey + fy, ez + fz)
         Mat.mul(proj, view, vp)
         Mat.identity(ident)
-        Gfx.begin(vp, ex, ey, ez, 35f, 140f)
+        // летом туман дальше: земля зелёная почти до горизонта, а не растворяется в небе
+        Gfx.begin(vp, ex, ey, ez, if (world.summer) 80f else 35f, if (world.summer) 215f else 140f)
         Gfx.draw(world.mesh, ident, 1f, 1f, 1f, 1f, 1f, 1f)
         drawPatches(ex, ez)
         for (i in 0 until decN) {
