@@ -13,7 +13,7 @@ class MenuActivity : Activity() {
         Cfg.load(this)
         Snd.init(this)
         mv = MenuView(this,
-            { startActivity(Intent(this, GameActivity::class.java)) },
+            { m -> startActivity(Intent(this, GameActivity::class.java).putExtra("map", m)) },
             { startActivity(Intent(this, GameActivity::class.java).putExtra("mode", 1)) },
             { ip -> startActivity(Intent(this, GameActivity::class.java).putExtra("mode", 2).putExtra("ip", ip)) })
         setContentView(mv)

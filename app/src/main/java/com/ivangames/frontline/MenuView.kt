@@ -13,7 +13,7 @@ import android.widget.EditText
 
 /** Главное меню (page 0), настройки (page 1), мультиплеер (page 2). */
 class MenuView(ctx: Context,
-               private val onStart: () -> Unit,
+               private val onStart: (Int) -> Unit,
                private val onHost: () -> Unit,
                private val onJoin: (String) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
@@ -38,6 +38,7 @@ class MenuView(ctx: Context,
     private fun labels(): Array<String> = when (page) {
         0 -> arrayOf("ИГРАТЬ", "МУЛЬТИПЛЕЕР", "НАСТРОЙКИ")
         1 -> arrayOf(Cfg.volLabel(), "ЧУВСТВИТЕЛЬНОСТЬ: " + sensNames[prefs.getInt("sens", 1).coerceIn(0, 2)], "НАЗАД")
+        3 -> arrayOf("ЗИМНЯЯ КАРТА", "ЛЕТНЯЯ КАРТА", "НАЗАД")
         else -> arrayOf("СОЗДАТЬ ИГРУ", "ПОДКЛЮЧИТЬСЯ", "НАЗАД")
     }
 
@@ -52,6 +53,7 @@ class MenuView(ctx: Context,
         val sub = when (page) {
             0 -> "Шутер от первого лица"
             1 -> "Настройки"
+            3 -> "Выберите карту"
             else -> "Одна Wi-Fi сеть. Ваш IP: " + localIp()
         }
         txt(c, sub, w / 2f, h * 0.22f + 24f * d, 14f * d, 0xFFB8B8A0.toInt())
@@ -106,9 +108,14 @@ class MenuView(ctx: Context,
                     Snd.play(Snd.CLICK, 0.6f)
                     when (page) {
                         0 -> when (p) {
-                            0 -> onStart()
+                            0 -> page = 3
                             1 -> page = 2
                             2 -> page = 1
+                        }
+                        3 -> when (p) {
+                            0 -> onStart(0)
+                            1 -> onStart(1)
+                            2 -> page = 0
                         }
                         1 -> when (p) {
                             0 -> Cfg.nextVol(context)

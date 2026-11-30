@@ -25,7 +25,12 @@ class GameActivity : Activity() {
         Snd.init(this)
         val prefs = getSharedPreferences("frontline", MODE_PRIVATE)
         val sensK = floatArrayOf(0.6f, 1f, 1.5f)[prefs.getInt("sens", 1).coerceIn(0, 2)]
-        val world = World(System.nanoTime().toInt())
+        val map = intent.getIntExtra("map", 0)
+        val netMode = intent.getIntExtra("mode", 0)
+        // в LAN обе стороны строят одну карту (фиксированный seed); одиночная игра — каждый раз новая раскладка
+        val seed = if (netMode != 0) 1001 else System.nanoTime().toInt()
+        Gfx.sky(map == 1)
+        val world = World(seed, map == 1)
         game = Game(world, sensK) { id, v, r -> Snd.play(id, v, r) }
         // режим: 0 одиночная, 1 хост LAN, 2 клиент LAN
         val mode = intent.getIntExtra("mode", 0)

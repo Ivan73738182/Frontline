@@ -9,7 +9,7 @@ import kotlin.random.Random
 class Box(val x0: Float, val z0: Float, val x1: Float, val z1: Float, val h: Float)
 class Circ(val x: Float, val z: Float, val r: Float, val h: Float)
 
-class World(seed: Int) {
+class World(seed: Int, val summer: Boolean = false) {
     companion object {
         const val HALF = 190f
         const val STEP = 0.35f
@@ -52,18 +52,67 @@ class World(seed: Int) {
         return false
     }
 
+    /** Летняя карта: окопы — пары низких стенок с проходами между отрезками. */
+    private fun buildTrenches() {
+        for (zc in floatArrayOf(-118f, -74f, -30f, 30f, 74f, 118f)) {
+            var x = -150f
+            while (x < 150f) {
+                val cx = x + 8f
+                if (abs(cx) > 6f && !inAnyBox(cx, zc, 3f)) {
+                    addBox(x, zc - 1.7f, x + 16f, zc - 1.3f, 1.1f, 0x6B5A3A, 0.05f)
+                    addBox(x, zc + 1.3f, x + 16f, zc + 1.7f, 1.1f, 0x6B5A3A, 0.05f)
+                }
+                x += 20f
+            }
+        }
+    }
+
+    /** Летняя карта: блиндажи — четыре стены 2.2 м, вход в одной из них. Без крыши. */
+    private fun buildBunkers() {
+        var n = 0
+        var tries = 0
+        while (n < 9 && tries < 900) {
+            tries++
+            val cx = rr(-HALF + 30f, HALF - 30f)
+            val cz = rr(-HALF * 0.65f, HALF * 0.65f)
+            if (abs(cx) < 12f || inAnyBox(cx, cz, 9f)) continue
+            val half = 2.4f; val t = 0.5f; val h = 2.2f; val g = 0.8f
+            val door = rnd.nextInt(4)
+            for (side in 0 until 4) {
+                if (side == door) {
+                    bunkerWall(side, cx, cz, half, t, h, -half, -g)
+                    bunkerWall(side, cx, cz, half, t, h, g, half)
+                } else bunkerWall(side, cx, cz, half, t, h, -half, half)
+            }
+            addBox(cx - 1.4f, cz - half + 0.6f, cx + 1.4f, cz - half + 1.2f, 0.5f, 0x5B4B33, 0.03f)
+            n++
+        }
+    }
+
+    private fun bunkerWall(side: Int, cx: Float, cz: Float, half: Float, t: Float, h: Float, a: Float, b: Float) {
+        if (side < 2) {
+            val z = if (side == 0) cz - half else cz + half
+            addBox(cx + a, z - t / 2f, cx + b, z + t / 2f, h, 0x7D7A6A, 0.03f)
+        } else {
+            val x = if (side == 2) cx - half else cx + half
+            addBox(x - t / 2f, cz + a, x + t / 2f, cz + b, h, 0x7D7A6A, 0.03f)
+        }
+    }
+
     private fun build() {
         // земля и дороги
         val G = HALF + 18f
-        mb.box(-G, -0.4f, -G, G, 0f, G, 0x3E4B30, 0f)
+        mb.box(-G, -0.4f, -G, G, 0f, G, if (summer) 0x6F7F3C else 0x3E4B30, 0f)
         for (i in 0 until 260) {
             val cx = rr(-HALF, HALF); val cz = rr(-HALF, HALF)
             val w = rr(5f, 16f); val d = rr(5f, 16f)
-            val c = when (rnd.nextInt(3)) { 0 -> 0x465436; 1 -> 0x38442B; else -> 0x4D4A36 }
+            val c = if (summer) when (rnd.nextInt(3)) { 0 -> 0x7A8A45; 1 -> 0x6C7E3C; else -> 0x8A8A4A }
+                    else when (rnd.nextInt(3)) { 0 -> 0x465436; 1 -> 0x38442B; else -> 0x4D4A36 }
             mb.box(cx - w / 2f, 0f, cz - d / 2f, cx + w / 2f, 0.006f, cz + d / 2f, c, 0.05f)
         }
-        mb.box(-4f, 0f, -G, 4f, 0.012f, G, 0x4B4B49, 0.03f)
-        mb.box(-G, 0f, -3f, G, 0.012f, 3f, 0x4B4B49, 0.03f)
+        val roadCol = if (summer) 0x8C7A55 else 0x4B4B49
+        mb.box(-4f, 0f, -G, 4f, 0.012f, G, roadCol, 0.03f)
+        mb.box(-G, 0f, -3f, G, 0.012f, 3f, roadCol, 0.03f)
         var zz = -G + 4f
         while (zz < G - 4f) {
             if (abs(zz) > 4f) mb.box(-0.12f, 0.012f, zz, 0.12f, 0.02f, zz + 2f, 0x8D8B7A, 0f)
@@ -110,6 +159,7 @@ class World(seed: Int) {
             spots.add(floatArrayOf(cx, cz))
         }
 
+        if (summer) { buildTrenches(); buildBunkers() }
         // ящики
         var crates = 0
         tries = 0
@@ -160,7 +210,8 @@ class World(seed: Int) {
             if (inAnyBox(x, z, 1.2f)) continue
             circs.add(Circ(x, z, 0.3f, 4f))
             mb.box(x - 0.18f, 0f, z - 0.18f, x + 0.18f, 2.2f, z + 0.18f, 0x5A4630, 0.1f)
-            val gc = when (rnd.nextInt(3)) { 0 -> 0x2E4A2A; 1 -> 0x2A4226; else -> 0x35502C }
+            val gc = if (summer) when (rnd.nextInt(3)) { 0 -> 0x3F6B2E; 1 -> 0x3A6330; else -> 0x46743A }
+                     else when (rnd.nextInt(3)) { 0 -> 0x2E4A2A; 1 -> 0x2A4226; else -> 0x35502C }
             val sc = rr(0.85f, 1.25f)
             mb.cone(x, z, 1.4f, 1.8f * sc, 2.4f * sc, 7, gc)
             mb.cone(x, z, 2.6f * sc, 1.45f * sc, 2.1f * sc, 7, gc)

@@ -3,9 +3,11 @@ package com.ivangames.frontline
 import android.opengl.GLES20
 
 object Gfx {
-    const val FOG_R = 0.58f
-    const val FOG_G = 0.63f
-    const val FOG_B = 0.66f
+    var FOG_R = 0.58f
+    var FOG_G = 0.63f
+    var FOG_B = 0.66f
+    /** Летнее небо светлее и голубее. Вызывать до старта рендера. */
+    fun sky(summer: Boolean) { if (summer) { FOG_R = 0.66f; FOG_G = 0.76f; FOG_B = 0.84f } }
 
     private var prog = 0
     private var aPos = 0

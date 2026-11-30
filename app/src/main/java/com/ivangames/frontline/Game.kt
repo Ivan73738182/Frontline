@@ -230,7 +230,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             Input.takeLook(lookBuf)
             Input.evJump = false; Input.evReload = false; Input.evAds = false
             Input.evCrouch = false; Input.evSwap = false; Input.evGrenade = false; Input.evHeal = false
-            Input.evScout = false; Input.evKami = false
+            Input.evScout = false; Input.evKami = false; Input.evDetonate = false
         }
         me.yaw = yaw
         if (host != null) hostTick()
@@ -773,6 +773,32 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     /** Ищет укрытие рядом, которое прячет от цели. Возвращает найдено ли. */
+    private val steerOut = FloatArray(2)
+
+    /** Обход препятствий: если прямо идти нельзя, берётся ближайшее свободное направление (в стороне flank). */
+    private fun steer(s: Soldier, vx: Float, vz: Float) {
+        steerOut[0] = vx; steerOut[1] = vz
+        val sp = hypot(vx, vz)
+        if (sp < 0.05f) return
+        val base = atan2(vx, vz)
+        val sign = if (s.flank >= 0f) 1f else -1f
+        for (o in floatArrayOf(0f, 0.5f, 1f, 1.5f, 2.1f, 2.6f)) {
+            for (k in 0..1) {
+                if (o == 0f && k == 1) break
+                val a = base + (if (k == 0) sign else -sign) * o
+                val px = s.x + sin(a) * 1.4f
+                val pz = s.z + cos(a) * 1.4f
+                if (!world.inAnyBox(px, pz, 0.35f)) {
+                    steerOut[0] = sin(a) * sp; steerOut[1] = cos(a) * sp
+                    return
+                }
+            }
+        }
+        // зажат со всех сторон: сменить сторону обхода
+        s.flank = -s.flank
+        steerOut[0] = 0f; steerOut[1] = 0f
+    }
+
     private fun botUpdate(s: Soldier, dt: Float) {
         if (s.dead) {
             s.deadT += dt
@@ -882,7 +908,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             }
         }
         s.aiming += (aimWant - s.aiming) * min(1f, dt * 6f)
-        botMove(s, vx, vz, dt)
+        steer(s, vx, vz)
+        botMove(s, steerOut[0], steerOut[1], dt)
     }
 
     // ------------------------------------------------------------ рисование
@@ -1562,6 +1589,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val pressedScout = Input.evScout
         val pressedKami = Input.evKami
         Input.evScout = false; Input.evKami = false
+        val detonate = Input.evDetonate
+        Input.evDetonate = false
         val firePressed = Input.fire && !pilotPrevFire
         pilotPrevFire = Input.fire
         if (pressedScout || pressedKami) {
@@ -1571,7 +1600,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             msg = "УПРАВЛЕНИЕ ОТПУЩЕНО"; msgT = 1f
             return
         }
-        if (firePressed && d.kind == 1) {
+        if ((firePressed || detonate) && d.kind == 1) {
             drones.remove(d)
             pilot = null
             explode(d.x, d.y, d.z, d.owner ?: me, 5f, 120f, d.team)
@@ -1754,7 +1783,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private val patZ = FloatArray(140)
     private val patS = FloatArray(140)
     private val patC = IntArray(140)
-    private val patColors = intArrayOf(0x4E5B2E, 0x5A6633, 0x6B5A3A, 0x3F4A2A)
+    private val patColors = if (world.summer) intArrayOf(0x7E9440, 0x8AA04A, 0x9A8650, 0x6E8238)
+                            else intArrayOf(0x4E5B2E, 0x5A6633, 0x6B5A3A, 0x3F4A2A)
 
     /** Пятна грунта (трава, земля): статичные, генерятся один раз. */
     private fun drawPatches(ex: Float, ez: Float) {

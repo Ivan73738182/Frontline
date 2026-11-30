@@ -153,19 +153,19 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
                 c.drawCircle(95f * d, h - 95f * d, R, stroke(0x66FFFFFF, 2f * d))
                 c.drawCircle(95f * d, h - 95f * d, 22f * d, fill(0x55FFFFFF))
             }
-            drawBtn(c, 0, Input.fire)
             if (!game.piloting) {
+                drawBtn(c, 0, Input.fire)
                 drawBtn(c, 1, game.adsOnFlag)
                 drawBtn(c, 2, false)
                 drawBtn(c, 3, game.reloadT > 0f)
                 drawBtn(c, 4, game.crouchFlag)
             } else {
-                txt(c, if (game.pilotKind == 1) "ОГОНЬ - ПОДРЫВ, ДРОН - ОТПУСТИТЬ" else "ДРОН - ОТПУСТИТЬ", w / 2f, h * 0.22f, 15f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
-                txt(c, "ЛЕВЫЙ СТИК - ПОЛЁТ, ОБЗОР - ПОВОРОТ    ПРОЧНОСТЬ ДРОНА: " + game.pilotHp, w / 2f, h * 0.22f + 20f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
+                txt(c, "ТАП СПРАВА - " + (if (game.pilotKind == 1) "ПОДРЫВ" else "ОТПУСТИТЬ ДРОН"), w / 2f, h * 0.2f, 14f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
+                txt(c, "ПРОЧНОСТЬ ДРОНА: " + game.pilotHp, w / 2f, h * 0.2f + 18f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             }
         }
-        drawBtn(c, 5, false)
-        if (!game.me.dead && game.state == 0) {
+        if (!game.piloting) drawBtn(c, 5, false)
+        if (!game.me.dead && game.state == 0 && !game.piloting) {
             drawBtn(c, 6, false)
             drawBtn(c, 7, false)
             drawBtn(c, 8, game.healPct > 0f)
@@ -204,6 +204,9 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         }
     }
 
+    private var lookMoved = 0f
+    private var lookDownT = 0L
+
     private fun overlayOn(): Boolean = Input.paused || game.state != 0
 
     private fun hitBtn(i: Int, x: Float, y: Float): Boolean = hypot(x - bx[i], y - by[i]) < br[i] + 8f * d
@@ -211,6 +214,15 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
     private fun down(id: Int, x: Float, y: Float) {
         if (overlayOn()) {
             pressed = if (btnA.contains(x, y)) 1 else if (btnB.contains(x, y)) 2 else 0
+            return
+        }
+        if (game.piloting) {
+            // при управлении дроном видны только джойстик; тап по правой части экрана = действие дрона
+            if (x < width * 0.45f && y > height * 0.2f) {
+                if (moveId == -1) { moveId = id; moveBX = x; moveBY = y; Input.moveX = 0f; Input.moveY = 0f }
+            } else if (lookId == -1) {
+                lookId = id; lookX = x; lookY = y; lookMoved = 0f; lookDownT = System.currentTimeMillis()
+            }
             return
         }
         if (hitBtn(5, x, y)) { Input.paused = true; Input.clear(); moveId = -1; lookId = -1; fireId = -1; return }
@@ -242,6 +254,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
             Input.moveX = dx
             Input.moveY = -dy
         } else if (id == lookId) {
+            lookMoved += hypot(x - lookX, y - lookY)
             Input.addLook(x - lookX, y - lookY)
             lookX = x; lookY = y
         } else if (id == fireId) {
@@ -262,7 +275,12 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
             return
         }
         if (id == moveId) { moveId = -1; Input.moveX = 0f; Input.moveY = 0f }
-        if (id == lookId) lookId = -1
+        if (id == lookId) {
+            if (game.piloting && lookMoved < 25f * d && System.currentTimeMillis() - lookDownT < 350L) {
+                if (game.pilotKind == 1) Input.evDetonate = true else Input.evScout = true
+            }
+            lookId = -1
+        }
         if (id == fireId) { fireId = -1; Input.fire = false }
     }
 
