@@ -1021,6 +1021,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private val skins = intArrayOf(0xC9A27E, 0xB98B65, 0x8D5E3C)
+    private val upM = FloatArray(16)
 
     private fun drawSoldier(s: Soldier) {
         val frac = if (s.dead) min(1f, s.deadT / 0.45f) else 0f
@@ -1039,19 +1040,24 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val pants = if (t0) 0x434C30 else 0x574A37
         val glove = 0x2A2A2A
         val fl = if (s.hitT > 0f) 0.45f else 0f
-        val sw = if (s.dead) 0f else sin(s.walk) * 0.65f * min(1f, s.spd / 3f)
+        val run = if (s.dead) 0f else min(1f, s.spd / 3f)
+        val sw = sin(s.walk) * 0.8f * run
+        // корпус покачивается на шагах
+        val bodyY = abs(sin(s.walk)) * 0.035f * run
+        Mat.translate(m3, 0f, bodyY, 0f)
+        Mat.mul(base, m3, upM)
         // ноги
         limb(base, -0.12f, 0.85f, 0f, sw, 0f, -0.3f, 0f, 0.17f, 0.6f, 0.2f, pants, fl)
         limb(base, -0.12f, 0.85f, 0f, sw, 0f, -0.72f, 0.03f, 0.18f, 0.25f, 0.27f, 0x2A2A2A, fl)
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.3f, 0f, 0.17f, 0.6f, 0.2f, pants, fl)
         limb(base, 0.12f, 0.85f, 0f, -sw, 0f, -0.72f, 0.03f, 0.18f, 0.25f, 0.27f, 0x2A2A2A, fl)
         // торс и голова
-        partAt(base, 0f, 1.15f, 0f, 0.52f, 0.62f, 0.3f, uni, fl)
-        partAt(base, 0f, 1.2f, 0.01f, 0.55f, 0.38f, 0.34f, vest, fl)
-        partAt(base, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
-        partAt(base, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
-        partAt(base, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
-        partAt(base, -0.34f, 1.36f, 0f, 0.17f, 0.1f, 0.17f, band, fl)
+        partAt(upM, 0f, 1.15f, 0f, 0.52f, 0.62f, 0.3f, uni, fl)
+        partAt(upM, 0f, 1.2f, 0.01f, 0.55f, 0.38f, 0.34f, vest, fl)
+        partAt(upM, 0f, 1.62f, 0f, 0.24f, 0.26f, 0.26f, skins[s.skin], fl)
+        partAt(upM, 0f, 1.75f, -0.01f, 0.31f, 0.15f, 0.33f, helm, fl)
+        partAt(upM, 0f, 1.67f, -0.12f, 0.3f, 0.12f, 0.1f, helm, fl)
+        partAt(upM, -0.34f, 1.36f, 0f, 0.17f, 0.1f, 0.17f, band, fl)
         if (s.dead) {
             partAt(base, 0.9f, 0.1f, 0.1f, 0.07f, 0.1f, 0.85f, 0x222222, 0f)
             return
@@ -1059,13 +1065,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         // оружие и руки: плавно переходят из положения «опущено» в «к бою»
         val a = s.aiming
         val pistol = s.pistol
-        val bob = sin(s.walk * 2f) * 0.012f * (1f - a)
+        val bob = sin(s.walk * 2f) * (0.012f + 0.012f * run) * (1f - a)
+        // перезарядка: оружие опускается к груди, левая рука тянется к магазину
+        val rl = if (s.reloadT > 0f) sin((1f - s.reloadT / RELOAD[if (pistol) 1 else 0]).coerceIn(0f, 1f) * 3.14159f) else 0f
         // оружие всегда перед грудью: в спокойной стойке чуть ниже, в прицеле выше
-        val gx = lerp(if (pistol) 0.16f else 0.1f, if (pistol) 0.14f else 0.05f, a)
-        val gy = lerp(1.12f, if (pistol) 1.3f else 1.27f, a) + bob
-        val gz = lerp(0.3f, if (pistol) 0.22f else 0.25f, a)
+        val gx = lerp(if (pistol) 0.16f else 0.1f, if (pistol) 0.14f else 0.05f, a) - 0.05f * rl
+        val gy = lerp(1.12f, if (pistol) 1.3f else 1.27f, a) + bob - 0.22f * rl
+        val gz = lerp(0.3f, if (pistol) 0.22f else 0.25f, a) + 0.12f * rl
         Mat.translate(m3, gx, gy, gz)
-        Mat.mul(base, m3, gb)
+        Mat.mul(upM, m3, gb)
         if (!pistol) {
             partAt(gb, 0f, 0f, 0f, 0.09f, 0.1f, 0.8f, 0x2B2B2B, fl)
             partAt(gb, 0f, 0.01f, 0.5f, 0.03f, 0.03f, 0.25f, 0x111111, fl)
@@ -1077,18 +1085,18 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         // руки: правая на рукояти, левая на цевье; локти считаются от плеча до кисти (два сегмента по 0.3 м)
         val rh = floatArrayOf(gx, gy + (if (pistol) -0.07f else -0.12f), gz + (if (pistol) 0.0f else 0.08f))
-        val lhAim = floatArrayOf(gx, gy + (if (pistol) -0.1f else -0.04f), gz + (if (pistol) 0.06f else 0.3f))
+        val lhAim = floatArrayOf(gx, gy + (if (pistol) -0.1f else -0.04f) - 0.14f * rl, gz + (if (pistol) 0.06f else 0.3f))
         val lh = floatArrayOf(lhAim[0], lhAim[1] + sin(s.walk) * 0.008f, lhAim[2])
         val shR = floatArrayOf(0.3f, 1.38f, 0.05f)
         val shL = floatArrayOf(-0.3f, 1.38f, 0.05f)
         val elR = bendElbow(shR, rh, 1f)
         val elL = bendElbow(shL, lh, -1f)
-        seg(base, shR[0], shR[1], shR[2], elR[0], elR[1], elR[2], 0.14f, uni, fl)
-        seg(base, elR[0], elR[1], elR[2], rh[0], rh[1], rh[2], 0.13f, uni, fl)
-        joint(base, rh[0], rh[1], rh[2], 0.12f, glove, fl)
-        seg(base, shL[0], shL[1], shL[2], elL[0], elL[1], elL[2], 0.14f, uni, fl)
-        seg(base, elL[0], elL[1], elL[2], lh[0], lh[1], lh[2], 0.13f, uni, fl)
-        joint(base, lh[0], lh[1], lh[2], 0.12f, glove, fl)
+        seg(upM, shR[0], shR[1], shR[2], elR[0], elR[1], elR[2], 0.14f, uni, fl)
+        seg(upM, elR[0], elR[1], elR[2], rh[0], rh[1], rh[2], 0.13f, uni, fl)
+        joint(upM, rh[0], rh[1], rh[2], 0.12f, glove, fl)
+        seg(upM, shL[0], shL[1], shL[2], elL[0], elL[1], elL[2], 0.14f, uni, fl)
+        seg(upM, elL[0], elL[1], elL[2], lh[0], lh[1], lh[2], 0.13f, uni, fl)
+        joint(upM, lh[0], lh[1], lh[2], 0.12f, glove, fl)
         if (s.flash > 0f) partAt(gb, 0f, 0.01f, if (pistol) 0.38f else 0.98f, 0.14f, 0.14f, 0.12f, 0xFFE070, 0.2f)
     }
 
