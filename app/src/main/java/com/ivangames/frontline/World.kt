@@ -47,6 +47,12 @@ class World(seed: Int, val summer: Boolean = false) {
         if (g1 < zb - 0.1f) addBox(xc - t / 2f, g1, xc + t / 2f, zb, h, col)
     }
 
+    /** Препятствие на высоте y: коробка блокирует только если её верх выше точки (дрон летит над низкими стенами). */
+    fun blocksAt(x: Float, y: Float, z: Float, m: Float): Boolean {
+        for (b in boxes) if (y - m < b.h && x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m) return true
+        return false
+    }
+
     fun inAnyBox(x: Float, z: Float, m: Float): Boolean {
         for (b in boxes) if (x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m) return true
         return false

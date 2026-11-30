@@ -3,7 +3,7 @@ package com.ivangames.frontline
 const val TANK_HP = 300f
 const val TANK_RESPAWN = 40f
 
-/** Танк одной стороны: корпус, башня, четыре места: 0 водитель, 1 наводчик, 2 заряжающий, 3 пулемётчик. */
+/** Танк одной стороны: корпус, башня, два места: 0 водитель-наводчик (едет, крутит башню, стреляет), 1 пулемётчик. */
 class Tank(var x: Float, var z: Float, val team: Int) {
     var yaw = 0f
     var turret = 0f
@@ -17,5 +17,5 @@ class Tank(var x: Float, var z: Float, val team: Int) {
     var reload = 0f
     var mgCd = 0f
     var hitT = 0f
-    val seats = arrayOfNulls<Soldier>(4)
+    val seats = arrayOfNulls<Soldier>(2)
 }

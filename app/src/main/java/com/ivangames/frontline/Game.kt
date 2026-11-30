@@ -1683,7 +1683,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val nz = d.z + d.vz * dt
             if (d.kind == 0) {
                 // разведка: высота 3..40 м, стены останавливают
-                if (!world.inAnyBox(nx, nz, 0.2f)) { d.x = nx; d.z = nz }
+                if (!world.blocksAt(nx, ny, nz, 0.2f)) { d.x = nx; d.z = nz }
                 d.y = ny.coerceIn(3f, 40f)
                 d.revAcc -= dt
                 if (d.revAcc <= 0f) {
@@ -1693,7 +1693,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 if (d.t <= 0f) gone = true
             } else {
                 // камикадзе: подрыв от стены, земли, врага другой стороны или по таймеру
-                var boom = d.t <= 0f || ny < 0.3f || world.inAnyBox(nx, nz, 0.1f)
+                var boom = d.t <= 0f || ny < 0.3f || world.blocksAt(nx, ny, nz, 0.1f)
                 if (!boom) {
                     d.x = nx; d.y = ny; d.z = nz
                     for (s in soldiers) {
@@ -1740,7 +1740,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     // ------------------------------------------------------------ дроны ИИ, знание врага, танки
 
-    private val seatNames = arrayOf("ВОДИТЕЛЬ", "НАВОДЧИК", "ЗАРЯЖАЮЩИЙ", "ПУЛЕМЁТЧИК")
+    private val seatNames = arrayOf("ВОДИТЕЛЬ И НАВОДЧИК", "ПУЛЕМЁТЧИК")
     private val aimP = FloatArray(3)
 
     val seated: Boolean get() = me.tank != null
@@ -1750,7 +1750,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     val tankInfo: String get() {
         val t = me.tank ?: return ""
         val rl = if (t.reload > 0f) "ПЕРЕЗАРЯДКА " + (t.reload + 0.99f).toInt() + " с" else "СНАРЯД ГОТОВ"
-        val extra = if (me.seat == 1) "   " + rl else ""
+        val extra = if (me.seat == 0) "   " + rl else ""
         return "ТАНК " + max(0, t.hp.toInt()) + "   " + seatNames[me.seat] + extra
     }
 
@@ -1797,8 +1797,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun seatFor(t: Tank, preferred: Int): Int {
-        if (preferred in 0..3 && t.seats[preferred] == null) return preferred
-        for (i in 0..3) if (t.seats[i] == null) return i
+        if (preferred in 0..1 && t.seats[preferred] == null) return preferred
+        for (i in 0..1) if (t.seats[i] == null) return i
         return -1
     }
 
@@ -1830,7 +1830,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     /** Экипаж — бойцы своей команды с номером отряда танка (1 у белых, 2 у красных). */
-    private fun isCrew(s: Soldier): Boolean = s.squad == (if (s.team == 0) 1 else 2)
+    private fun isCrew(s: Soldier): Boolean = s.squad == (if (s.team == 0) 1 else 2) && s.slot < 2
 
     private fun resetTank(t: Tank) {
         t.x = if (t.team == 0) 12f else -12f
@@ -1838,7 +1838,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         t.yaw = if (t.team == 0) 0f else PIF
         t.turret = t.yaw; t.gunPitch = 0f; t.speed = 0f; t.thr = 0f; t.steer = 0f
         t.hp = TANK_HP; t.dead = false; t.deadT = 0f; t.reload = 0f; t.mgCd = 0f; t.hitT = 0f
-        for (i in 0..3) t.seats[i] = null
+        for (i in t.seats.indices) t.seats[i] = null
     }
 
     private fun updateTanks(dt: Float) {
@@ -1871,9 +1871,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             t.steer = (da * 1.8f).coerceIn(-1f, 1f)
             t.thr = if (gd < 12f) 0f else if (abs(da) < 0.6f) 0.8f else 0.25f
         }
-        val gn = t.seats[1]
+        val gn = t.seats[0]
         if (gn != null && !gn.isPlayer && pickTankTarget(t, 160f, false)) aimTank(t, gn, dt)
-        val ps = t.seats[3]
+        val ps = t.seats[1]
         if (ps != null && !ps.isPlayer && t.mgCd <= 0f && pickTankTarget(t, 60f, true)) {
             val oy = 1.6f
             var dx = aimP[0] - t.x; var dy = aimP[1] - oy; var dz = aimP[2] - t.z
@@ -1919,7 +1919,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     /** Снаряд: мгновенный луч до первой преграды, взрыв в точке попадания. Перезарядка 4.5 с с заряжающим, 9 с без него. */
     private fun tankShell(t: Tank, shooter: Soldier, yw: Float, pt: Float) {
-        t.reload = if (t.seats[2] != null) 4.5f else 9f
+        t.reload = 4.5f
         val cp = cos(pt)
         val dx = sin(yw) * cp; val dy = sin(pt); val dz = cos(yw) * cp
         val ox = t.x + dx * 2.4f; val oy = 1.9f + dy * 2.4f; val oz = t.z + dz * 2.4f
@@ -1958,13 +1958,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         pitch = (pitch - lookBuf[1] * k).coerceIn(-0.35f, 0.6f)
         me.x = t.x; me.z = t.z; me.y = 0f
         val seat = me.seat
-        if (seat == 0) { t.thr = Input.moveY; t.steer = -Input.moveX }
-        if (seat == 1) { t.turret = yaw; t.gunPitch = pitch.coerceIn(-0.1f, 0.5f) }
+        if (seat == 0) { t.thr = Input.moveY; t.steer = -Input.moveX; t.turret = yaw; t.gunPitch = pitch.coerceIn(-0.1f, 0.5f) }
         Input.evJump = false; Input.evReload = false; Input.evAds = false; Input.evCrouch = false
         Input.evHeal = false; Input.evGrenade = false; Input.evSwap = false
         Input.evScout = false; Input.evKami = false; Input.evDetonate = false
-        if (seat == 1 && Input.fire && t.reload <= 0f) tankShell(t, me, yaw, pitch.coerceIn(-0.1f, 0.5f))
-        if (seat == 3 && Input.fire && t.mgCd <= 0f) {
+        if (seat == 0 && Input.fire && t.reload <= 0f) tankShell(t, me, yaw, pitch.coerceIn(-0.1f, 0.5f))
+        if (seat == 1 && Input.fire && t.mgCd <= 0f) {
             val cp = cos(pitch)
             tankMG(t, me, t.x, 1.6f, t.z, sin(yaw) * cp, sin(pitch), cos(yaw) * cp)
         }
@@ -1984,7 +1983,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (k.team != me.team && who === me) { kills++; msg = "ТАНК ПОДБИТ"; msgT = 1.6f }
         else if (k.team == me.team) { msg = "НАШ ТАНК ПОДБИТ"; msgT = 1.6f }
         explode(k.x, 1.2f, k.z, who, 6f, 150f, k.team)
-        for (i in 0..3) {
+        for (i in k.seats.indices) {
             val s = k.seats[i] ?: continue
             leaveTank(s)
             hit(s, who, 90f, 1, s.x, 1f, s.z, 0f, 0f, 1f)
