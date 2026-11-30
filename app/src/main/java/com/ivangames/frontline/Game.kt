@@ -31,9 +31,6 @@ class Drone(var x: Float, var y: Float, var z: Float, val kind: Int, var t: Floa
     var revAcc = 0f
 }
 
-/** Точка захвата: cap от -1 (враг) до 1 (свои). */
-class CapPoint(val x: Float, val z: Float) { var cap = 0f }
-
 class Game(val world: World, private val sensK: Float, private val sfx: (Int, Float, Float) -> Unit) {
     companion object {
         const val SND_SHOT = 0
@@ -48,6 +45,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         const val CAP_TARGET = 100f
         const val SCOUT_CD = 25f
         const val KAMI_MAX = 2
+        const val TICKETS = 100
+        val BASE_Z = World.HALF * 0.82f
         // 0 автомат, 1 пистолет, 2 дробовик, 3 снайперка
         val MAG = intArrayOf(30, 12, 6, 5)
         val RES0 = intArrayOf(210, 60, 36, 25)
@@ -91,10 +90,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     var grenades = GRENADES_MAX
     private val grenadeList = ArrayList<Grenade>()
     private val drones = ArrayList<Drone>()
-    private val points = arrayOf(CapPoint(-45f, -10f), CapPoint(0f, 5f), CapPoint(45f, -10f))
-    var scoreF = 0f
-    var scoreE = 0f
-    private var scoreT = 0f
+    var ticketsW = TICKETS
+    var ticketsR = TICKETS
+    private val goals = Array(4) { FloatArray(2) }
+    private val goalT = FloatArray(4)
     var scoutCd = 0f
     var kamiLeft = KAMI_MAX
     private var pilot: Drone? = null
@@ -103,8 +102,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     val pilotKind: Int get() = pilot?.kind ?: -1
     private var stepT = 0f
     val scoutReady: Boolean get() = scoutCd <= 0f
-    val capCount: Int get() = points.size
-    fun capOwner(i: Int): Int = if (points[i].cap > 0.5f) 1 else if (points[i].cap < -0.5f) -1 else 0
     private var gThrowT = 0f
     private var healing = 0f
     private var legT = 0f
@@ -178,18 +175,21 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (client != null) return
         soldiers.clear(); parts.clear(); bullets.clear()
         decN = 0; decI = 0
-        me = Soldier(0f, -95f, 0, true)
+        me = Soldier(0f, -BASE_Z + 6f, 0, true)
         me.id = 0
+        me.squad = 0; me.isLeader = true
         me.yaw = 0f
         soldiers.add(me)
-        for (i in 0 until 6) soldiers.add(newBot(-17f + i * 7f + rr(-1f, 1f), -92f - rf() * 6f, 0, 0f))
-        for (i in 0 until 7) soldiers.add(newBot(-28f + i * 8f + rr(-1f, 1f), 92f + rf() * 6f, 1, PIF))
+        spawnSquad(0, 0, 3, -BASE_Z - 4f, 0f, false)
+        spawnSquad(1, 0, 4, -BASE_Z, 0f, true)
+        spawnSquad(2, 1, 4, BASE_Z, PIF, true)
+        spawnSquad(3, 1, 4, BASE_Z + 4f, PIF, true)
         for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
         grenades = GRENADES_MAX; grenadeList.clear()
         drones.clear(); scoutCd = 0f; kamiLeft = KAMI_MAX
         pilot = null; pilotPrevFire = false
-        scoreF = 0f; scoreE = 0f; scoreT = 0f; stepT = 0f
-        for (p in points) p.cap = 0f
+        ticketsW = TICKETS; ticketsR = TICKETS; stepT = 0f
+        for (i in 0 until 4) pickGoal(i)
         gThrowT = 0f; healing = 0f; legT = 0f; armT = 0f; boomT = 0f
         wpn = 0
         yaw = 0f; pitch = 0f; vy = 0f; onGround = true
@@ -230,12 +230,12 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val rc = s.netCtl
             if (rc != null) remoteUpdate(s, rc, dt) else botUpdate(s, dt)
         }
-        if (mp && me.dead) { me.respawnT += dt; if (me.respawnT > 3f) respawnMe() }
+        if (me.dead && ticketsW > 0) { me.respawnT += dt; if (me.respawnT > 3f) respawnMe() }
         if (me.dead) me.deadT += dt
         updateBullets(dt)
         updateGrenades(dt)
         updateDrones(dt)
-        updateCapture(dt)
+        updateSquads(dt)
         for (s in soldiers) if (s.revealT > 0f) s.revealT -= dt
         updateParts(dt)
         var f = 0
@@ -245,12 +245,8 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (s.team == 0) f++ else e++
         }
         aliveFriends = f; aliveEnemies = e
-        if (state == 0 && scoreF >= CAP_TARGET) state = 1
-        if (state == 0 && scoreE >= CAP_TARGET) state = 3
-        if (state == 0) {
-            if (me.dead) { if (!mp) { stateT += dt; if (stateT > 1.4f) state = 2 } }
-            else if (e == 0) { stateT += dt; if (stateT > 1.0f) state = 1 }
-        }
+        if (state == 0 && ticketsR <= 0) state = 1
+        if (state == 0 && ticketsW <= 0) state = 3
         netSend()
     }
 
@@ -555,6 +551,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun die(s: Soldier, shooter: Soldier, part: Int) {
         s.dead = true; s.deadT = 0f; s.hp = 0f; s.burst = 0
+        if (s.team == 0) ticketsW = max(0, ticketsW - 1) else ticketsR = max(0, ticketsR - 1)
         for (i in 0 until 10) addPart(s.x, s.y + 1.0f, s.z, rr(-2f, 2f), rr(0.5f, 3f), rr(-2f, 2f), rr(0.5f, 1f), rr(0.05f, 0.1f), 0)
         if (shooter === me && s.team != me.team) {
             kills++
@@ -642,15 +639,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun newWaypoint(s: Soldier) {
-        if (rf() < 0.5f) {
-            // идём на точку, которая ещё не наша
-            val cands = points.filter { if (s.team == 0) it.cap < 0.5f else it.cap > -0.5f }
-            if (cands.isNotEmpty()) {
-                val p = cands[rnd.nextInt(cands.size)]
-                s.wpx = p.x + rr(-6f, 6f); s.wpz = p.z + rr(-6f, 6f); s.wpT = rr(8f, 14f)
-                return
-            }
-        }
         if (s.team == 0 && rf() < 0.4f && !me.dead) {
             s.wpx = me.x + rr(-12f, 12f); s.wpz = me.z + rr(8f, 30f)
         } else {
@@ -765,6 +753,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 s.pooled = true
                 addDecal(s.x - sin(s.yaw) * 0.5f, s.z - cos(s.yaw) * 0.5f, rr(1.0f, 1.5f))
             }
+            if (s.deadT > 12f && (if (s.team == 0) ticketsW else ticketsR) > 0) respawnBot(s)
             return
         }
         if (s.hitT > 0f) s.hitT -= dt
@@ -841,13 +830,25 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             }
         } else {
             s.tgt = null; s.mode = 0; s.hasLos = false
-            s.wpT -= dt
-            val dx = s.wpx - s.x; val dz = s.wpz - s.z
+            val L = squadLeader(s.squad)
+            var tx = s.x
+            var tz = s.z
+            if (L != null) {
+                if (s.isLeader || s === L) {
+                    tx = goals[s.squad][0]; tz = goals[s.squad][1]
+                } else {
+                    val a = s.slot * 1.57f + 0.8f
+                    tx = L.x + sin(a) * 3.2f
+                    tz = L.z + cos(a) * 3.2f
+                }
+            }
+            val dx = tx - s.x; val dz = tz - s.z
             val dd = hypot(dx, dz)
-            if (s.wpT <= 0f || dd < 3f) newWaypoint(s)
-            val want = atan2(dx, dz)
-            turn(s, want, 4f * dt)
-            if (abs(normAng(want - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.0f; vz = cos(s.yaw) * 3.0f }
+            if (dd > 2.2f) {
+                val want = atan2(dx, dz)
+                turn(s, want, 4f * dt)
+                if (abs(normAng(want - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.2f; vz = cos(s.yaw) * 3.2f }
+            }
         }
         s.aiming += (aimWant - s.aiming) * min(1f, dt * 6f)
         botMove(s, vx, vz, dt)
@@ -1128,14 +1129,14 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
-    fun netDebug(): String = "soldiers=" + soldiers.size + " me=(" + me.x + "," + me.z + ") id=" + me.id + " state=" + state + " bullets=" + bullets.size + " grenades=" + grenadeList.size + " hp=" + me.hp
+    fun netDebug(): String = "soldiers=" + soldiers.size + " me=(" + me.x + "," + me.z + ") id=" + me.id + " state=" + state + " tickets=" + ticketsW + "/" + ticketsR + " bullets=" + bullets.size + " grenades=" + grenadeList.size + " hp=" + me.hp
 
     /** Хост: новые клиенты получают бойца, ушедшие — убираются. */
     private fun hostTick() {
         val h = host ?: return
         for (c in h.clients) {
             if (soldiers.none { it.id == c.slot }) {
-                val s = Soldier(rr(-25f, 25f), -92f - rf() * 6f, 0, false)
+                val s = Soldier(rr(-25f, 25f), -BASE_Z - rf() * 4f, 0, false)
                 s.id = c.slot
                 s.netCtl = c.ctl
                 s.ammo = MAG[0]; s.res = RES0[0]
@@ -1149,7 +1150,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun respawnMe() {
         me.dead = false; me.hp = 100f; me.deadT = 0f; me.pooled = false; me.respawnT = 0f
-        me.x = rr(-20f, 20f); me.z = -95f; me.y = 0f
+        me.x = rr(-30f, 30f); me.z = -BASE_Z + 6f; me.y = 0f
         vy = 0f; onGround = true
         hurtT = 0f; legT = 0f; armT = 0f; healing = 0f; reloadT = 0f
         wAmmo[wpn] = MAG[wpn]
@@ -1158,7 +1159,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
 
     private fun respawnRemote(s: Soldier) {
         s.dead = false; s.hp = 100f; s.deadT = 0f; s.pooled = false; s.respawnT = 0f
-        s.x = rr(-25f, 25f); s.z = -92f - rf() * 6f
+        s.x = rr(-25f, 25f); s.z = -BASE_Z - rf() * 4f
         val wi = if (s.pistol) 1 else 0
         s.ammo = MAG[wi]; s.res = RES0[wi]; s.reloadT = 0f
         s.tgt = null; s.hasLos = false
@@ -1253,8 +1254,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         for (g in grenadeList) sb.append(' ').append(g.x).append(' ').append(g.y).append(' ').append(g.z).append(' ').append(g.fuse)
         sb.append(' ').append(drones.size)
         for (d in drones) sb.append(' ').append(d.kind).append(' ').append(d.x).append(' ').append(d.y).append(' ').append(d.z)
-        for (p in points) sb.append(' ').append(p.cap)
-        sb.append(' ').append(scoreF).append(' ').append(scoreE).append(' ').append(state)
+        sb.append(' ').append(ticketsW).append(' ').append(ticketsR).append(' ').append(state)
         sb.append(' ').append(evList.size)
         for (e in evList) sb.append(' ').append(e[0].toInt()).append(' ').append(e[1]).append(' ').append(e[2]).append(' ').append(e[3])
         evList.clear()
@@ -1323,8 +1323,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val k = f().toInt(); val x = f(); val y = f(); val z = f()
             drones.add(Drone(x, y, z, k, 1f))
         }
-        for (p in points) p.cap = f()
-        scoreF = f(); scoreE = f(); state = f().toInt()
+        ticketsW = f().toInt(); ticketsR = f().toInt(); state = f().toInt()
         val nE = f().toInt()
         repeat(nE) {
             val id = f().toInt(); val x = f(); val z = f(); val base = f()
@@ -1353,6 +1352,57 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         if (me.dead) { msg = "ВЫ ПОГИБЛИ: ВОЗРОЖДЕНИЕ"; msgT = 0.3f }
         if (c.lost) { msg = "СВЯЗЬ С ХОСТОМ ПОТЕРЯНА"; msgT = 0.3f }
+    }
+
+    // ------------------------------------------------------------ отряды и билеты
+
+    private fun spawnSquad(sq: Int, team: Int, n: Int, cz: Float, yw: Float, leaderFirst: Boolean) {
+        for (k in 0 until n) {
+            val x = -20f + k * (40f / max(1, n - 1)) + rr(-1f, 1f)
+            val s = newBot(x, cz + rr(-2f, 2f), team, yw)
+            s.squad = sq
+            s.slot = k
+            s.isLeader = leaderFirst && k == 0
+            soldiers.add(s)
+        }
+    }
+
+    /** Командир отряда: первый живой с флагом командира, иначе назначается следующий живой. */
+    private fun squadLeader(sq: Int): Soldier? {
+        val cur = soldiers.firstOrNull { it.squad == sq && it.isLeader && !it.dead }
+        if (cur != null) return cur
+        val nxt = soldiers.firstOrNull { it.squad == sq && !it.dead } ?: return null
+        nxt.isLeader = true
+        return nxt
+    }
+
+    /** Точка на вражеской половине, куда ведёт командир. Отряд игрока (0) идёт за игроком. */
+    private fun pickGoal(sq: Int) {
+        val team = if (sq <= 1) 0 else 1
+        goals[sq][0] = rr(-World.HALF * 0.7f, World.HALF * 0.7f)
+        goals[sq][1] = if (team == 0) rr(10f, World.HALF * 0.8f) else rr(-World.HALF * 0.8f, -10f)
+        goalT[sq] = rr(30f, 50f)
+    }
+
+    private fun updateSquads(dt: Float) {
+        for (sq in 0 until 4) {
+            val L = squadLeader(sq) ?: continue
+            if (L.isPlayer) continue
+            goalT[sq] -= dt
+            val g = goals[sq]
+            if (goalT[sq] <= 0f || hypot(L.x - g[0], L.z - g[1]) < 8f) pickGoal(sq)
+        }
+    }
+
+    private fun respawnBot(s: Soldier) {
+        s.dead = false; s.hp = 100f; s.deadT = 0f; s.pooled = false
+        s.x = rr(-25f, 25f)
+        s.z = (if (s.team == 0) -BASE_Z else BASE_Z) + rr(-3f, 3f)
+        s.yaw = if (s.team == 0) 0f else PIF
+        s.pistol = rf() < 0.3f
+        s.ammo = magOf(s); s.reloadT = 0f; s.mode = 0; s.tgt = null; s.hasLos = false
+        s.burst = 0; s.shootT = 0f; s.hitT = 0f; s.lastHitT = 99f; s.coverT = 0f
+        place(s)
     }
 
     /** Проекция точки мира в экран: ndc в out[0..1]. false — за камерой или далеко за экраном. */
@@ -1401,7 +1451,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         drawBullets()
         drawDrones()
-        drawPoints()
         for (p in parts) {
             Mat.translate(m1, p.x, p.y, p.z)
             when (p.kind) {
@@ -1534,26 +1583,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
-    /** Захват точек: пока у точки только свои (или только враги), шкала растёт; очки по секундам. */
-    private fun updateCapture(dt: Float) {
-        for (p in points) {
-            var f = 0; var e = 0
-            for (s in soldiers) {
-                if (s.dead || hypot(s.x - p.x, s.z - p.z) > CAP_R) continue
-                if (s.team == 0) f++ else e++
-            }
-            if (f > 0 && e == 0) p.cap = min(1f, p.cap + dt * 0.3f * min(f, 3))
-            else if (e > 0 && f == 0) p.cap = max(-1f, p.cap - dt * 0.3f * min(e, 3))
-        }
-        scoreT += dt
-        if (scoreT >= 1f) {
-            scoreT -= 1f
-            for (p in points) {
-                if (p.cap > 0.5f) scoreF += 1f else if (p.cap < -0.5f) scoreE += 1f
-            }
-        }
-    }
-
     private fun drawDrones() {
         for (d in drones) {
             if (d === pilot) continue
@@ -1568,18 +1597,6 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 Mat.translate(m1, d.x, d.y - 0.12f, d.z)
                 Gfx.cube(m1, 0.05f, 0.05f, 0.05f, 0xFF1744)
             }
-        }
-    }
-
-    private fun drawPoints() {
-        for (p in points) {
-            val c = if (p.cap > 0.5f) 0x2E7D32 else if (p.cap < -0.5f) 0xC62828 else 0x9E9E9E
-            Mat.translate(m1, p.x, 0.03f, p.z)
-            Gfx.cube(m1, CAP_R * 2f, 0.03f, CAP_R * 2f, c)
-            Mat.translate(m1, p.x, 1.6f, p.z)
-            Gfx.cube(m1, 0.08f, 3.2f, 0.08f, 0x37474F)
-            Mat.translate(m1, p.x, 3.1f, p.z)
-            Gfx.cube(m1, 0.7f, 0.45f, 0.05f, c, 0.25f)
         }
     }
 

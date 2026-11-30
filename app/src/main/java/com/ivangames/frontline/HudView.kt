@@ -124,12 +124,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         // счёт
         txt(c, "СВОИ " + game.aliveFriends + "   ВРАГИ " + game.aliveEnemies, w / 2f, 24f * d, 15f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         txt(c, "Убито: " + game.kills, w / 2f, 42f * d, 11f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
-        txt(c, "ОЧКИ " + game.scoreF.toInt() + " : " + game.scoreE.toInt(), w / 2f, 62f * d, 13f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
-        for (i in 0 until game.capCount) {
-            val o = game.capOwner(i)
-            val col = if (o > 0) 0xFF66BB6A.toInt() else if (o < 0) 0xFFEF5350.toInt() else 0xFF9E9E9E.toInt()
-            c.drawCircle(w / 2f + (i - 1) * 40f * d, 82f * d, 7f * d, fill(col))
-        }
+        txt(c, "БЕЛЫЕ " + game.ticketsW + "   КРАСНЫЕ " + game.ticketsR, w / 2f, 62f * d, 13f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
         // отметки разведанных врагов: видны через стены
         for (s in game.soldiers) {
             if (s.team != 1 || s.dead || s.revealT <= 0f) continue
@@ -190,7 +185,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (Input.paused) overlay(c, w, h, "ПАУЗА", "", "ПРОДОЛЖИТЬ", "В МЕНЮ")
         else if (game.state == 1) overlay(c, w, h, "ПОБЕДА", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
         else if (game.state == 2) overlay(c, w, h, "ВЫ ПОГИБЛИ", "Убито врагов: " + game.kills, "ЗАНОВО", "В МЕНЮ")
-        else if (game.state == 3) overlay(c, w, h, "ПОРАЖЕНИЕ", "Очки врага: " + game.scoreE.toInt(), "ЗАНОВО", "В МЕНЮ")
+        else if (game.state == 3) overlay(c, w, h, "ПОРАЖЕНИЕ", "Билеты армии исчерпаны", "ЗАНОВО", "В МЕНЮ")
     }
 
     private fun overlay(c: Canvas, w: Float, h: Float, title: String, sub: String, a: String, b: String) {

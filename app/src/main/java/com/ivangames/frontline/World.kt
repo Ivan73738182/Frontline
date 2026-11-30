@@ -11,7 +11,7 @@ class Circ(val x: Float, val z: Float, val r: Float, val h: Float)
 
 class World(seed: Int) {
     companion object {
-        const val HALF = 112f
+        const val HALF = 190f
         const val STEP = 0.35f
     }
 
@@ -54,17 +54,18 @@ class World(seed: Int) {
 
     private fun build() {
         // земля и дороги
-        mb.box(-130f, -0.4f, -130f, 130f, 0f, 130f, 0x3E4B30, 0f)
-        for (i in 0 until 90) {
-            val cx = rr(-120f, 120f); val cz = rr(-120f, 120f)
+        val G = HALF + 18f
+        mb.box(-G, -0.4f, -G, G, 0f, G, 0x3E4B30, 0f)
+        for (i in 0 until 260) {
+            val cx = rr(-HALF, HALF); val cz = rr(-HALF, HALF)
             val w = rr(5f, 16f); val d = rr(5f, 16f)
             val c = when (rnd.nextInt(3)) { 0 -> 0x465436; 1 -> 0x38442B; else -> 0x4D4A36 }
             mb.box(cx - w / 2f, 0f, cz - d / 2f, cx + w / 2f, 0.006f, cz + d / 2f, c, 0.05f)
         }
-        mb.box(-4f, 0f, -130f, 4f, 0.012f, 130f, 0x4B4B49, 0.03f)
-        mb.box(-130f, 0f, -3f, 130f, 0.012f, 3f, 0x4B4B49, 0.03f)
-        var zz = -126f
-        while (zz < 126f) {
+        mb.box(-4f, 0f, -G, 4f, 0.012f, G, 0x4B4B49, 0.03f)
+        mb.box(-G, 0f, -3f, G, 0.012f, 3f, 0x4B4B49, 0.03f)
+        var zz = -G + 4f
+        while (zz < G - 4f) {
             if (abs(zz) > 4f) mb.box(-0.12f, 0.012f, zz, 0.12f, 0.02f, zz + 2f, 0x8D8B7A, 0f)
             zz += 6f
         }
@@ -78,10 +79,10 @@ class World(seed: Int) {
         // здания
         val rects = ArrayList<FloatArray>()
         var tries = 0
-        while (rects.size < 9 && tries < 600) {
+        while (rects.size < 26 && tries < 1500) {
             tries++
             val w = rr(8f, 13f); val d = rr(7f, 11f)
-            val cx = rr(-88f, 88f); val cz = rr(-66f, 66f)
+            val cx = rr(-HALF + 22f, HALF - 22f); val cz = rr(-HALF * 0.6f, HALF * 0.6f)
             if (abs(cx) < w / 2f + 8f || abs(cz) < d / 2f + 7f) continue
             var ok = true
             for (r in rects) if (abs(cx - r[0]) < (w + r[2]) / 2f + 6f && abs(cz - r[1]) < (d + r[3]) / 2f + 6f) ok = false
@@ -112,9 +113,9 @@ class World(seed: Int) {
         // ящики
         var crates = 0
         tries = 0
-        while (crates < 45 && tries < 400) {
+        while (crates < 130 && tries < 1000) {
             tries++
-            val x = rr(-104f, 104f); val z = rr(-104f, 104f)
+            val x = rr(-HALF + 8f, HALF - 8f); val z = rr(-HALF + 8f, HALF - 8f)
             if (abs(x) < 6f || abs(z) < 5f) continue
             if (inAnyBox(x, z, 1.5f)) continue
             val s = rr(0.9f, 1.4f)
@@ -124,14 +125,14 @@ class World(seed: Int) {
         }
         // мешки с песком у баз и по полю
         val xs = floatArrayOf(-36f, -20f, 20f, 36f, -60f, 60f)
-        for (zb in floatArrayOf(-80f, 80f)) for (x in xs) {
+        for (zb in floatArrayOf(-HALF * 0.66f, HALF * 0.66f)) for (x in xs) {
             addBox(x - 2.5f, zb - 0.35f, x + 2.5f, zb + 0.35f, 0.9f, 0x8B7F5E, 0.08f)
         }
         var bags = 0
         tries = 0
-        while (bags < 16 && tries < 300) {
+        while (bags < 48 && tries < 900) {
             tries++
-            val x = rr(-100f, 100f); val z = rr(-70f, 70f)
+            val x = rr(-HALF + 10f, HALF - 10f); val z = rr(-HALF * 0.7f, HALF * 0.7f)
             if (abs(x) < 6f || abs(z) < 5f || inAnyBox(x, z, 2f)) continue
             if (rnd.nextBoolean()) addBox(x - 2.2f, z - 0.35f, x + 2.2f, z + 0.35f, 0.9f, 0x8B7F5E, 0.08f)
             else addBox(x - 0.35f, z - 2.2f, x + 0.35f, z + 2.2f, 0.9f, 0x8B7F5E, 0.08f)
@@ -140,9 +141,9 @@ class World(seed: Int) {
         // камни
         var rocks = 0
         tries = 0
-        while (rocks < 26 && tries < 300) {
+        while (rocks < 80 && tries < 900) {
             tries++
-            val x = rr(-106f, 106f); val z = rr(-106f, 106f)
+            val x = rr(-HALF + 4f, HALF - 4f); val z = rr(-HALF + 4f, HALF - 4f)
             if (abs(x) < 6f || abs(z) < 5f || inAnyBox(x, z, 1.5f)) continue
             val w = rr(1.2f, 2.4f); val d = rr(1.2f, 2.4f); val h = rr(0.7f, 1.6f)
             addBox(x - w / 2f, z - d / 2f, x + w / 2f, z + d / 2f, h, 0x6E6E68, 0.1f)
@@ -151,11 +152,11 @@ class World(seed: Int) {
         // деревья
         var trees = 0
         tries = 0
-        while (trees < 140 && tries < 900) {
+        while (trees < 420 && tries < 3000) {
             tries++
-            val x = rr(-108f, 108f); val z = rr(-108f, 108f)
+            val x = rr(-HALF + 3f, HALF - 3f); val z = rr(-HALF + 3f, HALF - 3f)
             if (abs(x) < 6.5f || abs(z) < 5.5f) continue
-            if (abs(z) > 70f && abs(x) < 45f && rnd.nextInt(3) != 0) continue
+            if (abs(z) > HALF * 0.6f && abs(x) < 45f && rnd.nextInt(3) != 0) continue
             if (inAnyBox(x, z, 1.2f)) continue
             circs.add(Circ(x, z, 0.3f, 4f))
             mb.box(x - 0.18f, 0f, z - 0.18f, x + 0.18f, 2.2f, z + 0.18f, 0x5A4630, 0.1f)

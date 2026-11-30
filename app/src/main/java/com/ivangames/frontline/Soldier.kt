@@ -53,6 +53,10 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var nz = 0f
     var nyaw = 0f
     var netCtl: RemoteCtl? = null
+    // отряды: номер отряда (-1 нет), командир, место в строю
+    var squad = -1
+    var isLeader = false
+    var slot = 0
 }
 
 /**
