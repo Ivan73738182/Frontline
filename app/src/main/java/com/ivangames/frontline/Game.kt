@@ -100,9 +100,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     private val goalT = FloatArray(4)
     var scoutCd = 0f
     var kamiLeft = KAMI_MAX
-    private var enemyScoutCd = 30f
-    private var enemyKamiLeft = ENEMY_KAMI_MAX
-    private var enemyKamiCd = 20f
+    private val aiScoutCd = floatArrayOf(30f, 30f)
+    private val aiKamiLeft = intArrayOf(ENEMY_KAMI_MAX, ENEMY_KAMI_MAX)
+    private val aiKamiCd = floatArrayOf(20f, 20f)
+    private val tanks = arrayOf(Tank(12f, -BASE_Z + 12f, 0), Tank(-12f, BASE_Z - 12f, 1))
+    private val knowX = FloatArray(2)
+    private val knowZ = FloatArray(2)
+    private val knowT = FloatArray(2)
+    private val knowId = IntArray(2)
+    private val goalKid = IntArray(4) { -1 }
     private var pilot: Drone? = null
     private var pilotPrevFire = false
     val piloting: Boolean get() = pilot != null
@@ -195,7 +201,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         for (i in 0 until 4) { wAmmo[i] = MAG[i]; wRes[i] = RES0[i] }
         grenades = GRENADES_MAX; grenadeList.clear()
         drones.clear(); scoutCd = 0f; kamiLeft = KAMI_MAX
-        enemyScoutCd = 30f; enemyKamiLeft = ENEMY_KAMI_MAX; enemyKamiCd = 20f
+        aiScoutCd[0] = 30f; aiScoutCd[1] = 30f
+        aiKamiLeft[0] = ENEMY_KAMI_MAX; aiKamiLeft[1] = ENEMY_KAMI_MAX
+        aiKamiCd[0] = 20f; aiKamiCd[1] = 20f
+        for (t in tanks) resetTank(t)
+        knowT[0] = 0f; knowT[1] = 0f
         pilot = null; pilotPrevFire = false
         ticketsW = TICKETS; ticketsR = TICKETS; stepT = 0f
         for (i in 0 until 4) pickGoal(i)
@@ -225,12 +235,15 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (armT > 0f) armT -= dt
         if (boomT > 0f) boomT -= dt
         if (scoutCd > 0f) scoutCd -= dt
-        if (state == 0 && !me.dead) { if (pilot != null) pilotUpdate(dt) else playerUpdate(dt) }
+        if (state == 0 && !me.dead) {
+            if (Input.evTank) { Input.evTank = false; if (pilot == null) tankButton() }
+            if (pilot != null) pilotUpdate(dt) else if (me.tank != null) tankPlayerUpdate(dt) else playerUpdate(dt)
+        }
         else {
             Input.takeLook(lookBuf)
             Input.evJump = false; Input.evReload = false; Input.evAds = false
             Input.evCrouch = false; Input.evSwap = false; Input.evGrenade = false; Input.evHeal = false
-            Input.evScout = false; Input.evKami = false; Input.evDetonate = false
+            Input.evScout = false; Input.evKami = false; Input.evDetonate = false; Input.evTank = false
         }
         me.yaw = yaw
         if (host != null) hostTick()
@@ -243,8 +256,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         if (me.dead) me.deadT += dt
         updateBullets(dt)
         updateGrenades(dt)
-        enemyLaunch(dt)
+        launchAI(dt)
         updateDrones(dt)
+        updateTanks(dt)
         updateSquads(dt)
         for (s in soldiers) if (s.revealT > 0f) s.revealT -= dt
         updateParts(dt)
@@ -447,6 +461,11 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val dd = sqrt((d.x - x) * (d.x - x) + (d.y - y) * (d.y - y) + (d.z - z) * (d.z - z))
             if (dd < r) hitDrone(d, dmg0 * 0.5f * (1f - dd / r))
         }
+        for (k in tanks) {
+            if (k.dead || k.team == skipTeam) continue
+            val dd = sqrt((k.x - x) * (k.x - x) + (1.2f - y) * (1.2f - y) + (k.z - z) * (k.z - z))
+            if (dd < r + 2f) hitTank(k, dmg0 * 0.6f * (1f - dd / (r + 2f)), who)
+        }
     }
 
     private fun shoot() {
@@ -493,8 +512,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val t = raySoldier(s, ox, oy, oz, dx, dy, dz, bestT, hitOut)
             if (t >= 0f && t < bestT) { bestT = t; bestS = s; bestPart = hitOut[0] }
         }
-        // дроны другой стороны получают попадание, если они ближе солдата
+        // дроны и танки другой стороны получают попадание, если они ближе солдата
         var bestD: Drone? = null
+        var bestK: Tank? = null
         for (d in drones) {
             if (d.team == shooter.team) continue
             val cx = d.x - ox; val cy = d.y - oy; val cz = d.z - oz
@@ -502,12 +522,22 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (tc < 0f || tc > bestT) continue
             val perp = cx * cx + cy * cy + cz * cz - tc * tc
             if (perp > 0.36f) continue
-            bestT = tc; bestD = d; bestS = null
+            bestT = tc; bestD = d; bestK = null; bestS = null
+        }
+        for (k in tanks) {
+            if (k.dead || k.team == shooter.team) continue
+            val cx = k.x - ox; val cy = 1.2f - oy; val cz = k.z - oz
+            val tc = cx * dx + cy * dy + cz * dz
+            if (tc < 0f || tc > bestT) continue
+            val perp = cx * cx + cy * cy + cz * cz - tc * tc
+            if (perp > 4f) continue
+            bestT = tc; bestK = k; bestD = null; bestS = null
         }
         if (bestD != null) hitDrone(bestD, dmg)
+        if (bestK != null) hitTank(bestK, dmg * 0.25f, shooter)
         var fin = dmg
         if (bestS != null) fin = dmg * when (bestPart) { 0 -> 3.6f; 1 -> 1f; else -> 0.6f }
-        val dist = if (bestS != null || bestD != null) bestT else tw
+        val dist = if (bestS != null || bestD != null || bestK != null) bestT else tw
         bullets.add(Bullet(ox, oy, oz, dx, dy, dz, dist, speed, shooter, fin, bestS, bestPart, short, range))
     }
 
@@ -577,6 +607,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     private fun die(s: Soldier, shooter: Soldier, part: Int) {
+        if (s.tank != null) leaveTank(s)
         s.dead = true; s.deadT = 0f; s.hp = 0f; s.burst = 0
         if (s.team == 0) ticketsW = max(0, ticketsW - 1) else ticketsR = max(0, ticketsR - 1)
         for (i in 0 until 10) addPart(s.x, s.y + 1.0f, s.z, rr(-2f, 2f), rr(0.5f, 3f), rr(-2f, 2f), rr(0.5f, 1f), rr(0.05f, 0.1f), 0)
@@ -619,7 +650,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         var best: Soldier? = null
         var bd = 85f
         for (t in soldiers) {
-            if (t.dead || t.team == s.team) continue
+            if (t.dead || t.team == s.team || t.tank != null) continue
             val dx = t.x - s.x; val dz = t.z - s.z
             val d = hypot(dx, dz)
             if (d >= bd) continue
@@ -630,6 +661,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         if (best != null) {
             if (!s.hasLos) {
+                reveal(s.team, best.x, best.z)
                 // позывной: свои рядом узнают цель
                 for (o in soldiers) {
                     if (o === s || o.isPlayer || o.dead || o.team != s.team || o.hasLos) continue
@@ -688,7 +720,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
         val ox = s.x; val oz = s.z
         tmpP[0] = ox + vx * dt; tmpP[1] = oz + vz * dt
-        world.resolve(tmpP, 0.4f, 0f)
+        world.resolve(tmpP, 0.4f, s.y)
         for (o in soldiers) {
             if (o === s || o.dead) continue
             val dx = tmpP[0] - o.x; val dz = tmpP[1] - o.z
@@ -700,6 +732,10 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             }
         }
         s.x = tmpP[0]; s.z = tmpP[1]
+        val gy = world.groundAt(s.x, s.z, s.y)
+        s.jvy -= 14f * dt
+        s.y += s.jvy * dt
+        if (s.y <= gy) { s.y = gy; if (s.jvy < 0f) s.jvy = 0f; s.jOn = true } else s.jOn = false
         val moved = hypot(s.x - ox, s.z - oz)
         val want = hypot(vx, vz) * dt
         if (want > 1e-4f) {
@@ -775,13 +811,19 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     /** Ищет укрытие рядом, которое прячет от цели. Возвращает найдено ли. */
     private val steerOut = FloatArray(2)
 
-    /** Обход препятствий: если прямо идти нельзя, берётся ближайшее свободное направление (в стороне flank). */
+    /** Обход препятствий: низкое препятствие впереди — прыжок; иначе ближайшее свободное направление. */
     private fun steer(s: Soldier, vx: Float, vz: Float) {
         steerOut[0] = vx; steerOut[1] = vz
         val sp = hypot(vx, vz)
         if (sp < 0.05f) return
         val base = atan2(vx, vz)
         val sign = if (s.flank >= 0f) 1f else -1f
+        val fx = s.x + sin(base) * 1.4f
+        val fz = s.z + cos(base) * 1.4f
+        if (s.jOn && world.inAnyBox(fx, fz, 0.35f)) {
+            val top = world.topAt(fx, fz)
+            if (top > s.y + 0.3f && top < s.y + 1.25f) { s.jvy = 5.6f; s.jOn = false }
+        }
         for (o in floatArrayOf(0f, 0.5f, 1f, 1.5f, 2.1f, 2.6f)) {
             for (k in 0..1) {
                 if (o == 0f && k == 1) break
@@ -809,6 +851,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (s.deadT > 12f && (if (s.team == 0) ticketsW else ticketsR) > 0) respawnBot(s)
             return
         }
+        if (s.tank != null) return
         if (s.hitT > 0f) s.hitT -= dt
         if (s.flash > 0f) s.flash -= dt
         s.lastHitT += dt
@@ -885,6 +928,17 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             // бот без цели видит дрон: стреляет по нему
             aimWant = 1f
             shootDrone(s, visibleDrone(s)!!, dt)
+        } else if (isCrew(s) && !tanks[s.team].dead) {
+            // экипаж: без цели идёт к своему танку и садится на место по номеру
+            s.tgt = null; s.mode = 0; s.hasLos = false
+            val tk = tanks[s.team]
+            if (hypot(tk.x - s.x, tk.z - s.z) < 4f) {
+                val seat = seatFor(tk, s.slot)
+                if (seat >= 0) { boardTank(s, tk, seat); return }
+            }
+            val want = atan2(tk.x - s.x, tk.z - s.z)
+            turn(s, want, 4f * dt)
+            if (abs(normAng(want - s.yaw)) < 1.0f) { vx = sin(s.yaw) * 3.4f; vz = cos(s.yaw) * 3.4f }
         } else {
             s.tgt = null; s.mode = 0; s.hasLos = false
             val L = squadLeader(s.squad)
@@ -1210,6 +1264,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         me.dead = false; me.hp = 100f; me.deadT = 0f; me.pooled = false; me.respawnT = 0f
         me.x = rr(-30f, 30f); me.z = -BASE_Z + 6f; me.y = 0f
         vy = 0f; onGround = true
+        kamiLeft = KAMI_MAX; scoutCd = 0f
         hurtT = 0f; legT = 0f; armT = 0f; healing = 0f; reloadT = 0f
         wAmmo[wpn] = MAG[wpn]
         msg = "ВОЗРОЖДЕНИЕ"; msgT = 1.5f
@@ -1436,21 +1491,29 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         return nxt
     }
 
-    /** Точка на вражеской половине, куда ведёт командир. Отряд игрока (0) идёт за игроком. */
+    /** Куда ведёт командир: к последней известной позиции врага, без неё — блуждание по нейтральной полосе. */
     private fun pickGoal(sq: Int) {
         val team = if (sq <= 1) 0 else 1
-        goals[sq][0] = rr(-World.HALF * 0.7f, World.HALF * 0.7f)
-        goals[sq][1] = if (team == 0) rr(10f, World.HALF * 0.8f) else rr(-World.HALF * 0.8f, -10f)
-        goalT[sq] = rr(30f, 50f)
+        if (knowT[team] > time) {
+            goals[sq][0] = knowX[team] + rr(-12f, 12f)
+            goals[sq][1] = knowZ[team] + rr(-12f, 12f)
+            goalKid[sq] = knowId[team]
+        } else {
+            goals[sq][0] = rr(-World.HALF * 0.6f, World.HALF * 0.6f)
+            goals[sq][1] = rr(-World.HALF * 0.5f, World.HALF * 0.5f)
+            goalKid[sq] = -1
+        }
+        goalT[sq] = rr(20f, 35f)
     }
 
     private fun updateSquads(dt: Float) {
         for (sq in 0 until 4) {
             val L = squadLeader(sq) ?: continue
             if (L.isPlayer) continue
+            val team = if (sq <= 1) 0 else 1
             goalT[sq] -= dt
             val g = goals[sq]
-            if (goalT[sq] <= 0f || hypot(L.x - g[0], L.z - g[1]) < 8f) pickGoal(sq)
+            if (goalT[sq] <= 0f || hypot(L.x - g[0], L.z - g[1]) < 8f || (knowT[team] > time && goalKid[sq] != knowId[team])) pickGoal(sq)
         }
     }
 
@@ -1485,7 +1548,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         val cp = (pd?.pitch ?: pitch) + (rf() - 0.5f) * shake
         val bobY = if (pd == null) abs(sin(bob * 2f)) * 0.04f * (1f - ads) else 0f
         val ex = pd?.x ?: me.x
-        val ey = pd?.y ?: (me.y + eyeH() + bobY)
+        val ey = pd?.y ?: (me.y + (if (me.tank != null) 2.1f else eyeH() + bobY))
         val ez = pd?.z ?: me.z
         val fx = sin(cy) * cos(cp)
         val fy = sin(cp)
@@ -1504,13 +1567,14 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             Gfx.cube(m1, s, 0.02f, s * 0.85f, if (s > 0.8f) 0x520808 else 0x6A0C0C)
         }
         for (s in soldiers) {
-            if (s === me) continue
+            if (s === me || s.tank != null) continue
             val dx = s.x - ex; val dz = s.z - ez
             if (dx * dx + dz * dz > 16900f) continue
             drawSoldier(s)
         }
         drawBullets()
         drawDrones()
+        for (k in tanks) drawTank(k)
         for (p in parts) {
             Mat.translate(m1, p.x, p.y, p.z)
             when (p.kind) {
@@ -1533,7 +1597,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             val red = g.fuse < 0.5f && ((g.fuse * 12f).toInt() % 2 == 0)
             Gfx.cube(m1, 0.22f, 0.22f, 0.22f, if (red) 0xB71C1C else 0x4B5320, 0.05f)
         }
-        if (!me.dead && pilot == null && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
+        if (!me.dead && pilot == null && me.tank == null && !(wpn == 3 && ads > 0.8f)) drawViewmodel()
     }
 
     private fun takeControl(d: Drone) {
@@ -1613,7 +1677,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             if (d !in drones) continue
             var gone = false
             d.t -= dt
-            if (d.team == 1) enemyDroneAI(d)
+            if (d.owner != null) enemyDroneAI(d)
             val nx = d.x + d.vx * dt
             val ny = d.y + d.vy * dt
             val nz = d.z + d.vz * dt
@@ -1624,7 +1688,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
                 d.revAcc -= dt
                 if (d.revAcc <= 0f) {
                     d.revAcc = 0.25f
-                    for (s in soldiers) if (!s.dead && s.team != d.team && hypot(s.x - d.x, s.z - d.z) < 45f) s.revealT = 4f
+                    for (s in soldiers) if (!s.dead && s.team != d.team && hypot(s.x - d.x, s.z - d.z) < 45f) { s.revealT = 4f; reveal(d.team, s.x, s.z) }
                 }
                 if (d.t <= 0f) gone = true
             } else {
@@ -1674,29 +1738,291 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         }
     }
 
-    /** Запуск вражеских дронов: разведка раз в 45 с, камикадзе раз в 25 с, не больше одного каждого вида. */
-    private fun enemyLaunch(dt: Float) {
-        if (enemyScoutCd > 0f) enemyScoutCd -= dt
-        if (enemyKamiCd > 0f) enemyKamiCd -= dt
+    // ------------------------------------------------------------ дроны ИИ, знание врага, танки
+
+    private val seatNames = arrayOf("ВОДИТЕЛЬ", "НАВОДЧИК", "ЗАРЯЖАЮЩИЙ", "ПУЛЕМЁТЧИК")
+    private val aimP = FloatArray(3)
+
+    val seated: Boolean get() = me.tank != null
+
+    val nearTank: Boolean get() = tanks.any { !it.dead && hypot(it.x - me.x, it.z - me.z) < 7f }
+
+    val tankInfo: String get() {
+        val t = me.tank ?: return ""
+        val rl = if (t.reload > 0f) "ПЕРЕЗАРЯДКА " + (t.reload + 0.99f).toInt() + " с" else "СНАРЯД ГОТОВ"
+        val extra = if (me.seat == 1) "   " + rl else ""
+        return "ТАНК " + max(0, t.hp.toInt()) + "   " + seatNames[me.seat] + extra
+    }
+
+    /** Дроны ИИ для обеих сторон: разведка раз в 45 с, камикадзе раз в 25 с, по одному каждого вида на сторону. */
+    private fun launchAI(dt: Float) {
+        for (i in 0..1) {
+            if (aiScoutCd[i] > 0f) aiScoutCd[i] -= dt
+            if (aiKamiCd[i] > 0f) aiKamiCd[i] -= dt
+        }
         if (state != 0) return
-        val reds = soldiers.filter { !it.dead && it.team == 1 }
-        if (reds.isEmpty()) return
-        if (enemyScoutCd <= 0f && drones.none { it.team == 1 && it.kind == 0 }) {
-            val s = reds[(rf() * reds.size).toInt().coerceAtMost(reds.size - 1)]
-            val d = Drone(s.x, 25f, s.z, 0, 60f)
-            d.team = 1; d.owner = s
-            drones.add(d)
-            enemyScoutCd = 45f
+        for (tm in 0..1) {
+            val crew = soldiers.filter { !it.dead && it.team == tm }
+            if (crew.isEmpty() || soldiers.none { !it.dead && it.team != tm }) continue
+            if (aiScoutCd[tm] <= 0f && drones.none { it.team == tm && it.kind == 0 && it.owner != null }) {
+                val s = crew[(rf() * crew.size).toInt().coerceAtMost(crew.size - 1)]
+                val d = Drone(s.x, 25f, s.z, 0, 60f)
+                d.team = tm; d.owner = s
+                drones.add(d)
+                aiScoutCd[tm] = 45f
+            }
+            if (aiKamiLeft[tm] > 0 && aiKamiCd[tm] <= 0f && drones.none { it.team == tm && it.kind == 1 && it.owner != null }) {
+                val s = crew[(rf() * crew.size).toInt().coerceAtMost(crew.size - 1)]
+                val d = Drone(s.x, s.y + 1.6f, s.z, 1, 25f)
+                d.team = tm; d.owner = s
+                drones.add(d)
+                aiKamiLeft[tm]--
+                aiKamiCd[tm] = 25f
+            }
         }
-        if (enemyKamiLeft > 0 && enemyKamiCd <= 0f && drones.none { it.team == 1 && it.kind == 1 }
-            && soldiers.any { !it.dead && it.team == 0 }) {
-            val s = reds[(rf() * reds.size).toInt().coerceAtMost(reds.size - 1)]
-            val d = Drone(s.x, s.y + 1.6f, s.z, 1, 25f)
-            d.team = 1; d.owner = s
-            drones.add(d)
-            enemyKamiLeft--
-            enemyKamiCd = 25f
+    }
+
+    /** Команда узнала, где враг. Новые сведения (или заметно сдвинувшаяся цель) перенацеливают отряды. */
+    private fun reveal(team: Int, x: Float, z: Float) {
+        val fresh = knowT[team] <= time || hypot(knowX[team] - x, knowZ[team] - z) > 15f
+        knowX[team] = x; knowZ[team] = z; knowT[team] = time + 15f
+        if (fresh) knowId[team]++
+    }
+
+    private fun losClear(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float): Boolean {
+        val vx = bx - ax; val vy = by - ay; val vz = bz - az
+        val l = sqrt(vx * vx + vy * vy + vz * vz)
+        if (l < 1f) return true
+        return world.ray(ax, ay, az, vx / l, vy / l, vz / l, l) >= l - 0.3f
+    }
+
+    private fun seatFor(t: Tank, preferred: Int): Int {
+        if (preferred in 0..3 && t.seats[preferred] == null) return preferred
+        for (i in 0..3) if (t.seats[i] == null) return i
+        return -1
+    }
+
+    private fun boardTank(s: Soldier, t: Tank, seat: Int) {
+        t.seats[seat] = s
+        s.tank = t; s.seat = seat
+        s.tgt = null; s.hasLos = false
+    }
+
+    /** Выход из танка: встать сбоку от корпуса. */
+    private fun leaveTank(s: Soldier) {
+        val t = s.tank ?: return
+        if (s.seat in 0..3 && t.seats[s.seat] === s) t.seats[s.seat] = null
+        s.tank = null; s.seat = -1
+        val a = t.yaw + PIF * 0.5f
+        s.x = t.x + sin(a) * 3.2f
+        s.z = t.z + cos(a) * 3.2f
+        s.y = 0f
+    }
+
+    /** Кнопка «ТАНК»: сесть на свободное место или выйти. */
+    private fun tankButton() {
+        if (me.tank != null) { leaveTank(me); msg = "ВЫ ВЫШЛИ"; msgT = 1f; return }
+        val t = tanks.firstOrNull { !it.dead && hypot(it.x - me.x, it.z - me.z) < 7f } ?: return
+        val seat = seatFor(t, 0)
+        if (seat < 0) { msg = "МЕСТ НЕТ"; msgT = 1.2f; return }
+        boardTank(me, t, seat)
+        msg = "ВЫ В ТАНКЕ: " + seatNames[seat]; msgT = 1.6f
+    }
+
+    /** Экипаж — бойцы своей команды с номером отряда танка (1 у белых, 2 у красных). */
+    private fun isCrew(s: Soldier): Boolean = s.squad == (if (s.team == 0) 1 else 2)
+
+    private fun resetTank(t: Tank) {
+        t.x = if (t.team == 0) 12f else -12f
+        t.z = if (t.team == 0) -BASE_Z + 12f else BASE_Z - 12f
+        t.yaw = if (t.team == 0) 0f else PIF
+        t.turret = t.yaw; t.gunPitch = 0f; t.speed = 0f; t.thr = 0f; t.steer = 0f
+        t.hp = TANK_HP; t.dead = false; t.deadT = 0f; t.reload = 0f; t.mgCd = 0f; t.hitT = 0f
+        for (i in 0..3) t.seats[i] = null
+    }
+
+    private fun updateTanks(dt: Float) {
+        for (t in tanks) {
+            if (t.dead) { t.deadT += dt; if (t.deadT > TANK_RESPAWN) resetTank(t); continue }
+            if (t.hitT > 0f) t.hitT -= dt
+            t.reload -= dt
+            t.mgCd -= dt
+            tankAI(t, dt)
+            t.yaw += t.steer * 0.9f * dt
+            val want = if (t.thr >= 0f) t.thr * 7f else t.thr * 3f
+            t.speed += (want - t.speed) * min(1f, dt * 2.5f)
+            tmpP[0] = t.x + sin(t.yaw) * t.speed * dt
+            tmpP[1] = t.z + cos(t.yaw) * t.speed * dt
+            world.resolve(tmpP, 2.2f, 0f)
+            t.x = tmpP[0]; t.z = tmpP[1]
+            for (s in t.seats) if (s != null) { s.x = t.x; s.z = t.z; s.y = 0f }
         }
+    }
+
+    /** ИИ экипажа-ботов: водитель едет к цели отряда, наводчик ловит врага, пулемётчик бьёт пехоту. */
+    private fun tankAI(t: Tank, dt: Float) {
+        val dr = t.seats[0]
+        if (dr == null) { t.thr = 0f; t.steer = 0f }
+        else if (!dr.isPlayer) {
+            val g = goals[if (t.team == 0) 1 else 2]
+            val gx = g[0] - t.x; val gz = g[1] - t.z
+            val gd = hypot(gx, gz)
+            val da = normAng(atan2(gx, gz) - t.yaw)
+            t.steer = (da * 1.8f).coerceIn(-1f, 1f)
+            t.thr = if (gd < 12f) 0f else if (abs(da) < 0.6f) 0.8f else 0.25f
+        }
+        val gn = t.seats[1]
+        if (gn != null && !gn.isPlayer && pickTankTarget(t, 160f, false)) aimTank(t, gn, dt)
+        val ps = t.seats[3]
+        if (ps != null && !ps.isPlayer && t.mgCd <= 0f && pickTankTarget(t, 60f, true)) {
+            val oy = 1.6f
+            var dx = aimP[0] - t.x; var dy = aimP[1] - oy; var dz = aimP[2] - t.z
+            val l = max(sqrt(dx * dx + dy * dy + dz * dz), 0.01f)
+            tankMG(t, ps, t.x, oy, t.z, dx / l, dy / l, dz / l)
+        }
+    }
+
+    /** Ближайшая видимая цель танка (солдат и, если не soldiersOnly, чужой танк). Точка в aimP. */
+    private fun pickTankTarget(t: Tank, maxD: Float, soldiersOnly: Boolean): Boolean {
+        var best = maxD
+        var found = false
+        for (s in soldiers) {
+            if (s.dead || s.team == t.team || s.tank != null) continue
+            val d = hypot(s.x - t.x, s.z - t.z)
+            if (d >= best) continue
+            val ty = s.y + 1.2f
+            if (!losClear(t.x, 1.9f, t.z, s.x, ty, s.z)) continue
+            best = d; found = true
+            aimP[0] = s.x; aimP[1] = ty; aimP[2] = s.z
+        }
+        if (!soldiersOnly) for (k in tanks) {
+            if (k.dead || k.team == t.team || k === t) continue
+            val d = hypot(k.x - t.x, k.z - t.z)
+            if (d >= best) continue
+            if (!losClear(t.x, 1.9f, t.z, k.x, 1.2f, k.z)) continue
+            best = d; found = true
+            aimP[0] = k.x; aimP[1] = 1.2f; aimP[2] = k.z
+        }
+        return found
+    }
+
+    /** Башня поворачивается к цели, как только наведена, стреляет. */
+    private fun aimTank(t: Tank, gn: Soldier, dt: Float) {
+        val dx = aimP[0] - t.x; val dz = aimP[2] - t.z
+        val dist = max(hypot(dx, dz), 1f)
+        val want = atan2(dx, dz)
+        t.turret += normAng(want - t.turret).coerceIn(-1.1f * dt, 1.1f * dt)
+        val wantP = atan2(aimP[1] - 1.9f, dist)
+        t.gunPitch += (wantP - t.gunPitch).coerceIn(-0.6f * dt, 0.6f * dt)
+        if (abs(normAng(want - t.turret)) < 0.035f && t.reload <= 0f && dist < 160f) tankShell(t, gn, t.turret, t.gunPitch)
+    }
+
+    /** Снаряд: мгновенный луч до первой преграды, взрыв в точке попадания. Перезарядка 4.5 с с заряжающим, 9 с без него. */
+    private fun tankShell(t: Tank, shooter: Soldier, yw: Float, pt: Float) {
+        t.reload = if (t.seats[2] != null) 4.5f else 9f
+        val cp = cos(pt)
+        val dx = sin(yw) * cp; val dy = sin(pt); val dz = cos(yw) * cp
+        val ox = t.x + dx * 2.4f; val oy = 1.9f + dy * 2.4f; val oz = t.z + dz * 2.4f
+        var bestT = world.ray(ox, oy, oz, dx, dy, dz, MAX_RANGE)
+        for (s in soldiers) {
+            if (s.dead || s.team == t.team || s.tank != null) continue
+            val tt = raySoldier(s, ox, oy, oz, dx, dy, dz, bestT, hitOut)
+            if (tt >= 0f && tt < bestT) bestT = tt
+        }
+        for (k in tanks) {
+            if (k.dead || k.team == t.team) continue
+            val cx = k.x - ox; val cy = 1.2f - oy; val cz = k.z - oz
+            val tc = cx * dx + cy * dy + cz * dz
+            if (tc < 0f || tc > bestT) continue
+            val perp = cx * cx + cy * cy + cz * cz - tc * tc
+            if (perp < 4f) bestT = tc
+        }
+        explode(ox + dx * bestT, oy + dy * bestT, oz + dz * bestT, shooter, 4.5f, 160f, t.team)
+        bullets.add(Bullet(ox, oy, oz, dx, dy, dz, bestT, BSPEED[0], shooter, 0f, null, 0, false, MAX_RANGE))
+        sfxAt(SND_SHOT, t.x, t.z, 1f)
+    }
+
+    /** Очередь пулемёта танка: попадание считает fireRay. */
+    private fun tankMG(t: Tank, shooter: Soldier, ox: Float, oy: Float, oz: Float, dx: Float, dy: Float, dz: Float) {
+        t.mgCd = 0.12f
+        fireRay(shooter, ox, oy, oz, dx, dy, dz, 12f, BSPEED[0], false, MAX_RANGE)
+        sfxAt(SND_SHOT, t.x, t.z, 0.5f)
+    }
+
+    /** Управление игроком в танке: водитель — стик, наводчик — обзор, пулемётчик — огонь по обзору. */
+    private fun tankPlayerUpdate(dt: Float) {
+        val t = me.tank ?: return
+        Input.takeLook(lookBuf)
+        val k = 0.0042f * sensK
+        yaw -= lookBuf[0] * k
+        pitch = (pitch - lookBuf[1] * k).coerceIn(-0.35f, 0.6f)
+        me.x = t.x; me.z = t.z; me.y = 0f
+        val seat = me.seat
+        if (seat == 0) { t.thr = Input.moveY; t.steer = -Input.moveX }
+        if (seat == 1) { t.turret = yaw; t.gunPitch = pitch.coerceIn(-0.1f, 0.5f) }
+        Input.evJump = false; Input.evReload = false; Input.evAds = false; Input.evCrouch = false
+        Input.evHeal = false; Input.evGrenade = false; Input.evSwap = false
+        Input.evScout = false; Input.evKami = false; Input.evDetonate = false
+        if (seat == 1 && Input.fire && t.reload <= 0f) tankShell(t, me, yaw, pitch.coerceIn(-0.1f, 0.5f))
+        if (seat == 3 && Input.fire && t.mgCd <= 0f) {
+            val cp = cos(pitch)
+            tankMG(t, me, t.x, 1.6f, t.z, sin(yaw) * cp, sin(pitch), cos(yaw) * cp)
+        }
+    }
+
+    private fun hitTank(k: Tank, dmg: Float, who: Soldier) {
+        if (k.dead) return
+        k.hp -= dmg
+        k.hitT = 0.15f
+        for (i in 0 until 8) addPart(k.x, 1.4f, k.z, rr(-3f, 3f), rr(1f, 4f), rr(-3f, 3f), rr(0.3f, 0.6f), 0.06f, 3)
+        sfxAt(SND_HIT, k.x, k.z, 0.7f)
+        if (k.hp <= 0f) killTank(k, who)
+    }
+
+    private fun killTank(k: Tank, who: Soldier) {
+        k.dead = true; k.deadT = 0f; k.hp = 0f; k.speed = 0f; k.thr = 0f; k.steer = 0f
+        if (k.team != me.team && who === me) { kills++; msg = "ТАНК ПОДБИТ"; msgT = 1.6f }
+        else if (k.team == me.team) { msg = "НАШ ТАНК ПОДБИТ"; msgT = 1.6f }
+        explode(k.x, 1.2f, k.z, who, 6f, 150f, k.team)
+        for (i in 0..3) {
+            val s = k.seats[i] ?: continue
+            leaveTank(s)
+            hit(s, who, 90f, 1, s.x, 1f, s.z, 0f, 0f, 1f)
+        }
+    }
+
+    private val tkM = FloatArray(16)
+    private val tkA = FloatArray(16)
+    private val tkB = FloatArray(16)
+    private val tkBase = FloatArray(16)
+    private val tkTur = FloatArray(16)
+    private val tkBar = FloatArray(16)
+
+    /** Матрица детали: parent * T(t) * Ry(ry) * Rx(rx) -> out. */
+    private fun tkPart(parent: FloatArray, tx: Float, ty: Float, tz: Float, ry: Float, rx: Float, out: FloatArray) {
+        Mat.translate(tkA, tx, ty, tz)
+        Mat.rotY(tkB, ry)
+        Mat.mul(tkA, tkB, tkA)
+        Mat.rotX(tkB, rx)
+        Mat.mul(tkA, tkB, tkA)
+        Mat.mul(parent, tkA, out)
+    }
+
+    private fun drawTank(t: Tank) {
+        val wreck = t.dead
+        val hull = if (wreck) 0x2A2A26 else if (t.team == 0) 0x4A5A32 else 0x6B3A2C
+        val track = 0x23231F
+        Mat.translate(tkA, t.x, if (wreck) 0.15f else 0f, t.z)
+        Mat.rotY(tkB, t.yaw)
+        Mat.mul(tkA, tkB, tkBase)
+        tkPart(tkBase, 0f, 0.75f, 0f, 0f, 0f, tkM); Gfx.cube(tkM, 2.5f, 0.9f, 4.4f, hull)
+        tkPart(tkBase, -1.45f, 0.45f, 0f, 0f, 0f, tkM); Gfx.cube(tkM, 0.5f, 0.9f, 4.7f, track)
+        tkPart(tkBase, 1.45f, 0.45f, 0f, 0f, 0f, tkM); Gfx.cube(tkM, 0.5f, 0.9f, 4.7f, track)
+        if (wreck) return
+        tkPart(tkBase, 0f, 1.45f, 0f, t.turret - t.yaw, 0f, tkTur); Gfx.cube(tkTur, 1.7f, 0.55f, 1.9f, hull)
+        tkPart(tkTur, 0f, 0.35f, 0f, 0f, 0f, tkM); Gfx.cube(tkM, 0.6f, 0.05f, 0.6f, if (t.team == 0) 0xFFFFFF else 0xC62828)
+        tkPart(tkTur, 0f, 0.2f, 0.9f, 0f, -t.gunPitch, tkBar)
+        tkPart(tkBar, 0f, 0f, 1.2f, 0f, 0f, tkM); Gfx.cube(tkM, 0.22f, 0.22f, 2.6f, 0x1E1E1A)
     }
 
     /** Удар по дрону: искры, при нулевой прочности — гибель. */

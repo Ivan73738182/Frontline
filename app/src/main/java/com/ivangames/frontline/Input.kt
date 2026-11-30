@@ -16,6 +16,7 @@ object Input {
     @Volatile var evScout = false
     @Volatile var evKami = false
     @Volatile var evDetonate = false
+    @Volatile var evTank = false
     private var lx = 0f
     private var ly = 0f
 
@@ -31,6 +32,7 @@ object Input {
         evJump = false; evReload = false; evAds = false; evCrouch = false; evSwap = false
         evGrenade = false; evHeal = false; evScout = false; evKami = false; evDetonate = false
         evGrenade = false; evHeal = false
+        evTank = false; evDetonate = false
         takeLook(FloatArray(2))
     }
 }

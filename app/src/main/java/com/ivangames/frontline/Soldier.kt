@@ -57,6 +57,11 @@ class Soldier(var x: Float, var z: Float, val team: Int, val isPlayer: Boolean) 
     var squad = -1
     var isLeader = false
     var slot = 0
+    // танк: в каком танке и на каком месте; прыжок
+    var tank: Tank? = null
+    var seat = -1
+    var jvy = 0f
+    var jOn = true
 }
 
 /**

@@ -52,6 +52,37 @@ class World(seed: Int, val summer: Boolean = false) {
         return false
     }
 
+    /** Летняя карта: трава пучками, тонкими ворсинками. */
+    private fun buildGrass() {
+        val cols = intArrayOf(0x5C7A2E, 0x6F8C37, 0x4E6B26, 0x7E9A41)
+        for (i in 0 until 1400) {
+            val x = rr(-HALF + 3f, HALF - 3f); val z = rr(-HALF + 3f, HALF - 3f)
+            if (abs(x) < 5.5f || inAnyBox(x, z, 0.4f)) continue
+            val c = cols[rnd.nextInt(cols.size)]
+            val h = rr(0.35f, 0.7f)
+            mb.box(x - 0.05f, 0f, z - 0.05f, x + 0.05f, h, z + 0.05f, c, 0.1f)
+            mb.box(x + 0.12f, 0f, z - 0.02f, x + 0.16f, h * 0.7f, z + 0.02f, c, 0.1f)
+        }
+    }
+
+    /** Летняя карта: облака — кластеры белых плит высоко над полем. */
+    private fun buildClouds() {
+        for (i in 0 until 16) {
+            val cx = rr(-170f, 170f); val cz = rr(-170f, 170f); val cy = rr(42f, 56f)
+            for (k in 0 until 5) {
+                val x = cx + rr(-9f, 9f); val z = cz + rr(-6f, 6f)
+                mb.box(x - 4f, cy, z - 3f, x + 4f, cy + 2.2f, z + 3f, 0xF4F6F7, 0.02f)
+            }
+        }
+    }
+
+    /** Высота самого высокого препятствия в точке (для прыжка через низкие стены). */
+    fun topAt(x: Float, z: Float): Float {
+        var h = 0f
+        for (b in boxes) if (x >= b.x0 - 0.2f && x <= b.x1 + 0.2f && z >= b.z0 - 0.2f && z <= b.z1 + 0.2f && b.h > h) h = b.h
+        return h
+    }
+
     /** Летняя карта: окопы — пары низких стенок с проходами между отрезками. */
     private fun buildTrenches() {
         for (zc in floatArrayOf(-118f, -74f, -30f, 30f, 74f, 118f)) {
@@ -218,6 +249,7 @@ class World(seed: Int, val summer: Boolean = false) {
             mb.cone(x, z, 3.7f * sc, 1.0f * sc, 1.8f * sc, 7, gc)
             trees++
         }
+        if (summer) { buildGrass(); buildClouds() }
         mesh = Mesh(mb.toArray())
     }
 

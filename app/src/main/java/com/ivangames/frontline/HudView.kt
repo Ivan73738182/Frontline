@@ -33,11 +33,11 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
     private var running = false
 
     // кнопки: 0 огонь, 1 прицел, 2 прыжок, 3 перезарядка, 4 присесть, 5 меню
-    private val bx = FloatArray(11)
-    private val by = FloatArray(11)
-    private val br = FloatArray(11)
+    private val bx = FloatArray(12)
+    private val by = FloatArray(12)
+    private val br = FloatArray(12)
     private val pr = FloatArray(2)
-    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ", "ОРУЖИЕ", "ГРАНАТА", "ЛЕЧЕНИЕ", "РАЗВЕДКА", "КАМИКАДЗЕ")
+    private val names = arrayOf("ОГОНЬ", "ПРИЦЕЛ", "ПРЫЖОК", "ПЕРЕЗАРЯДКА", "ПРИСЕСТЬ", "МЕНЮ", "ОРУЖИЕ", "ГРАНАТА", "ЛЕЧЕНИЕ", "РАЗВЕДКА", "КАМИКАДЗЕ", "ТАНК")
 
     private fun layout() {
         val w = width.toFloat()
@@ -53,6 +53,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         bx[8] = w - 330f * d; by[8] = h - 45f * d; br[8] = 26f * d
         bx[9] = w - 410f * d; by[9] = h - 45f * d; br[9] = 26f * d
         bx[10] = w - 330f * d; by[10] = h - 118f * d; br[10] = 28f * d
+        bx[11] = w - 410f * d; by[11] = h - 118f * d; br[11] = 26f * d
     }
 
     private fun txt(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, al: Paint.Align) {
@@ -85,6 +86,11 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (game.hp < 30f && !game.me.dead) {
             val a = (30f + 25f * sin(game.time * 6f)).toInt()
             c.drawRect(0f, 0f, w, h, fill((a shl 24) or 0xFF0000))
+        }
+        // солнце летней карты (рисуется поверх, над небом)
+        if (game.world.summer) {
+            c.drawCircle(w - 60f * d, 150f * d, 60f * d, fill(0x33FFF3B0))
+            c.drawCircle(w - 60f * d, 150f * d, 26f * d, fill(0xFFFFF59D.toInt()))
         }
         // прицел
         val cx = w / 2f
@@ -153,7 +159,11 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
                 c.drawCircle(95f * d, h - 95f * d, R, stroke(0x66FFFFFF, 2f * d))
                 c.drawCircle(95f * d, h - 95f * d, 22f * d, fill(0x55FFFFFF))
             }
-            if (!game.piloting) {
+            if (game.seated) {
+                drawBtn(c, 0, Input.fire)
+                names[11] = "ВЫЙТИ"; drawBtn(c, 11, false)
+                txt(c, game.tankInfo, w / 2f, h * 0.2f, 14f * d, 0xFFFFE082.toInt(), Paint.Align.CENTER)
+            } else if (!game.piloting) {
                 drawBtn(c, 0, Input.fire)
                 drawBtn(c, 1, game.adsOnFlag)
                 drawBtn(c, 2, false)
@@ -164,13 +174,14 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
                 txt(c, "ПРОЧНОСТЬ ДРОНА: " + game.pilotHp, w / 2f, h * 0.2f + 18f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             }
         }
-        if (!game.piloting) drawBtn(c, 5, false)
-        if (!game.me.dead && game.state == 0 && !game.piloting) {
+        if (!game.piloting && !game.seated) drawBtn(c, 5, false)
+        if (!game.me.dead && game.state == 0 && !game.piloting && !game.seated) {
             drawBtn(c, 6, false)
             drawBtn(c, 7, false)
             drawBtn(c, 8, game.healPct > 0f)
             drawBtn(c, 9, game.scoutReady)
             drawBtn(c, 10, game.kamiLeft > 0)
+            if (game.nearTank) { names[11] = "ТАНК"; drawBtn(c, 11, false) }
             txt(c, "x" + game.kamiLeft, bx[10], by[10] - br[10] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             if (!game.scoutReady) txt(c, "" + (game.scoutCd + 0.99f).toInt() + "с", bx[9], by[9] - br[9] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
             txt(c, "x" + game.grenades, bx[7], by[7] - br[7] - 4f * d, 12f * d, 0xFFFFFFFF.toInt(), Paint.Align.CENTER)
@@ -216,8 +227,10 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
             pressed = if (btnA.contains(x, y)) 1 else if (btnB.contains(x, y)) 2 else 0
             return
         }
-        if (game.piloting) {
-            // при управлении дроном видны только джойстик; тап по правой части экрана = действие дрона
+        if (game.piloting || game.seated) {
+            if (hitBtn(11, x, y)) { Input.evTank = true; return }
+            if (game.seated && hitBtn(0, x, y)) { if (fireId == -1) { fireId = id; fireLX = x; fireLY = y; Input.fire = true }; return }
+            // при управлении дроном или танком видны только джойстик; тап по правой части экрана = действие дрона
             if (x < width * 0.45f && y > height * 0.2f) {
                 if (moveId == -1) { moveId = id; moveBX = x; moveBY = y; Input.moveX = 0f; Input.moveY = 0f }
             } else if (lookId == -1) {
@@ -237,6 +250,7 @@ class HudView(ctx: Context, private val game: Game, private val onAction: (Int) 
         if (hitBtn(8, x, y)) { Input.evHeal = true; return }
         if (hitBtn(9, x, y)) { Input.evScout = true; return }
         if (hitBtn(10, x, y)) { Input.evKami = true; return }
+        if (hitBtn(11, x, y)) { Input.evTank = true; return }
         if (x < width * 0.45f && y > height * 0.2f) {
             if (moveId == -1) { moveId = id; moveBX = x; moveBY = y; Input.moveX = 0f; Input.moveY = 0f }
         } else if (lookId == -1) {

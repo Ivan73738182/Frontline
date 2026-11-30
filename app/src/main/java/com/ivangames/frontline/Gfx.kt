@@ -7,7 +7,7 @@ object Gfx {
     var FOG_G = 0.63f
     var FOG_B = 0.66f
     /** Летнее небо светлее и голубее. Вызывать до старта рендера. */
-    fun sky(summer: Boolean) { if (summer) { FOG_R = 0.66f; FOG_G = 0.76f; FOG_B = 0.84f } }
+    fun sky(summer: Boolean) { if (summer) { FOG_R = 0.5f; FOG_G = 0.72f; FOG_B = 0.95f } }
 
     private var prog = 0
     private var aPos = 0
