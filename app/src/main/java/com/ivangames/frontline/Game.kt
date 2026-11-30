@@ -1110,17 +1110,42 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             (sh[2] + hd[2]) * 0.5f + pz / pl * h)
     }
 
+    // AK-47 по референсу (вид сбоку): ствол вдоль -z, приклад в +z, магазин вниз и к стволу.
+    // Координаты референса (пиксели, 800 px ~ 0.9 м): z = -0.45 + px*0.00112, y = (48 - py)*0.00112.
+    private fun akZ(px: Float): Float = -0.45f + px * 0.00112f
+    private fun akY(py: Float): Float = (48f - py) * 0.00112f
+
+    /** Прямоугольная деталь между двумя px по длине, центр по высоте py, высота/ширина в метрах. */
+    private fun akB(b: FloatArray, p0: Float, p1: Float, pc: Float, h: Float, w: Float, col: Int, fl: Float) {
+        partAt(b, 0f, akY(pc), (akZ(p0) + akZ(p1)) * 0.5f, w, h, abs(akZ(p1) - akZ(p0)), col, fl)
+    }
+
+    /** Наклонная деталь (магазин, рукоять, приклад): поворот вокруг X, размеры по своим осям. */
+    private fun akTilt(b: FloatArray, cx: Float, cy: Float, cz: Float, ax: Float,
+                       sx: Float, sy: Float, sz: Float, col: Int, fl: Float) {
+        Mat.translate(m3, cx, cy, cz)
+        Mat.rotX(m4, ax)
+        Mat.mul(m3, m4, m3)
+        Mat.mul(b, m3, pm)
+        partAt(pm, 0f, 0f, 0f, sx, sy, sz, col, fl)
+    }
+
     private fun drawRifle(b: FloatArray, fl: Float) {
-        partAt(b, 0f, 0f, -0.05f, 0.045f, 0.075f, 0.62f, 0x2B2B2B, fl)
-        partAt(b, 0f, 0.012f, -0.46f, 0.02f, 0.02f, 0.3f, 0x111111, fl)
-        partAt(b, 0f, 0.06f, -0.08f, 0.04f, 0.04f, 0.2f, 0x1C1C1C, fl)
-        partAt(b, 0f, -0.075f, -0.02f, 0.03f, 0.09f, 0.06f, 0x1C1C1C, fl)
-        partAt(b, 0f, -0.01f, 0.34f, 0.04f, 0.09f, 0.2f, 0x6B5B3E, fl)
-        partAt(b, 0f, -0.005f, -0.3f, 0.055f, 0.07f, 0.28f, 0x3A3A3A, fl)
-        partAt(b, 0f, -0.07f, 0.2f, 0.07f, 0.08f, 0.1f, 0x8A7B5E, fl)
-        partAt(b, 0f, -0.03f, -0.28f, 0.08f, 0.08f, 0.12f, 0x8A7B5E, fl)
-        partAt(b, 0.05f, -0.12f, 0.36f, 0.07f, 0.07f, 0.3f, 0x4A5238, fl)
-        partAt(b, -0.05f, -0.1f, -0.05f, 0.07f, 0.07f, 0.4f, 0x4A5238, fl)
+        val metal = 0x3A3A3A; val dark = 0x262626; val steel = 0x5E5E5E; val recv = 0x6F6F6F
+        val wood = 0x7F4A1E
+        akB(b, 0f, 25f, 48f, 0.024f, 0.024f, dark, fl)          // дульный тормоз
+        akB(b, 25f, 215f, 48f, 0.018f, 0.018f, metal, fl)        // ствол
+        akB(b, 60f, 215f, 30f, 0.026f, 0.03f, steel, fl)         // газовая трубка
+        akB(b, 40f, 62f, 40f, 0.03f, 0.02f, metal, fl)           // мушка
+        akB(b, 215f, 345f, 52f, 0.07f, 0.05f, wood, fl)          // цевьё
+        akB(b, 300f, 600f, 45f, 0.1f, 0.065f, recv, fl)          // ствольная коробка
+        akB(b, 320f, 520f, 20f, 0.02f, 0.05f, recv, fl)          // крышка ствольной коробки
+        akB(b, 320f, 360f, 5f, 0.02f, 0.02f, metal, fl)          // прицельная планка
+        akTilt(b, 0f, -0.117f, -0.0125f, 0.38f, 0.05f, 0.16f, 0.03f, steel, fl)   // магазин
+        akTilt(b, 0f, -0.087f, 0.175f, -0.36f, 0.035f, 0.09f, 0.04f, wood, fl)    // пистолетная рукоять
+        akB(b, 455f, 520f, 100f, 0.035f, 0.012f, dark, fl)       // скоба спусковой
+        akTilt(b, 0f, -0.036f, 0.33f, 0.2f, 0.05f, 0.07f, 0.25f, wood, fl)        // приклад
+        akTilt(b, 0f, -0.075f, 0.44f, 0.2f, 0.05f, 0.08f, 0.012f, dark, fl)       // затыльник
     }
 
     private fun drawShotgun(b: FloatArray, fl: Float) {
@@ -1157,9 +1182,9 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
     }
 
     /** Где лежат руки на оружии (смещение от точки крепления): правая на рукояти, левая на цевье. */
-    private val gripR = arrayOf(floatArrayOf(0f, -0.09f, -0.02f), floatArrayOf(0f, -0.07f, 0.0f),
+    private val gripR = arrayOf(floatArrayOf(0f, -0.085f, 0.17f), floatArrayOf(0f, -0.07f, 0.0f),
         floatArrayOf(0f, -0.11f, 0.15f), floatArrayOf(0f, -0.12f, 0.18f))
-    private val gripL = arrayOf(floatArrayOf(0f, -0.07f, -0.28f), floatArrayOf(0f, -0.11f, -0.03f),
+    private val gripL = arrayOf(floatArrayOf(0f, -0.03f, -0.15f), floatArrayOf(0f, -0.11f, -0.03f),
         floatArrayOf(0f, -0.06f, -0.30f), floatArrayOf(0f, -0.05f, -0.20f))
 
     /** Руки от плеч (в координатах камеры) к оружию: обе руки на любом стволе. */
@@ -1210,7 +1235,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             else -> drawSniper(base, 0f)
         }
         drawArms(bx, by, bz)
-        if (flashT > 0f) partAt(base, 0f, 0.012f, if (pistol) -0.4f else -0.66f, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
+        if (flashT > 0f) partAt(base, 0f, 0.012f, when (wpn) { 1 -> -0.4f; 0 -> -0.47f; else -> -0.66f }, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
     }
 
     /** Ставит пулю-трассер: короткий светящийся отрезок позади головы пули. */
