@@ -961,34 +961,41 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             partAt(gb, 0f, 0.02f, 0.1f, 0.05f, 0.06f, 0.3f, 0x2A2A2A, fl)
             partAt(gb, 0f, -0.07f, -0.02f, 0.05f, 0.14f, 0.07f, 0x1F1F1F, fl)
         }
-        // правая рука: рукоять
-        // правая рука на рукояти, левая на цевье (ствол смотрит вдоль +Z локальной модели)
-        val rhx = gx
-        val rhy = gy + (if (pistol) -0.07f else -0.12f)
-        val rhz = gz + (if (pistol) 0.0f else 0.08f)
-        // левая рука: к цевью (к бою) или висит (опущено)
-        val lhxA = gx
-        val lhyA = gy + (if (pistol) -0.1f else -0.04f)
-        val lhzA = gz + (if (pistol) 0.06f else 0.3f)
-        val lhxR = -0.28f
-        val lhyR = 0.92f + sin(s.walk) * 0.02f
-        val lhzR = 0.18f
-        val lhx = lerp(lhxR, lhxA, a)
-        val lhy = lerp(lhyR, lhyA, a)
-        val lhz = lerp(lhzR, lhzA, a)
-        val shR = 0.3f; val shY = 1.38f
-        val shL = -0.3f
-        // локти вниз, чтобы руки не были прямыми палками
-        seg(base, shR, shY, 0f, (shR + rhx) * 0.5f, (shY + rhy) * 0.5f - 0.2f, (rhz) * 0.5f, 0.14f, uni, fl)
-        seg(base, (shR + rhx) * 0.5f, (shY + rhy) * 0.5f - 0.2f, rhz * 0.5f, rhx, rhy, rhz, 0.13f, uni, fl)
-        joint(base, rhx, rhy, rhz, 0.12f, glove, fl)
-        seg(base, shL, shY, 0f, (shL + lhx) * 0.5f, (shY + lhy) * 0.5f - 0.2f, lhz * 0.5f, 0.14f, uni, fl)
-        seg(base, (shL + lhx) * 0.5f, (shY + lhy) * 0.5f - 0.2f, lhz * 0.5f, lhx, lhy, lhz, 0.13f, uni, fl)
-        joint(base, lhx, lhy, lhz, 0.12f, glove, fl)
+        // руки: правая на рукояти, левая на цевье; локти считаются от плеча до кисти (два сегмента по 0.3 м)
+        val rh = floatArrayOf(gx, gy + (if (pistol) -0.07f else -0.12f), gz + (if (pistol) 0.0f else 0.08f))
+        val lhAim = floatArrayOf(gx, gy + (if (pistol) -0.1f else -0.04f), gz + (if (pistol) 0.06f else 0.3f))
+        val lhRelax = floatArrayOf(-0.28f, 0.92f + sin(s.walk) * 0.02f, 0.18f)
+        val lh = floatArrayOf(lerp(lhRelax[0], lhAim[0], a), lerp(lhRelax[1], lhAim[1], a), lerp(lhRelax[2], lhAim[2], a))
+        val shR = floatArrayOf(0.3f, 1.38f, 0.05f)
+        val shL = floatArrayOf(-0.3f, 1.38f, 0.05f)
+        val elR = bendElbow(shR, rh, 1f)
+        val elL = bendElbow(shL, lh, -1f)
+        seg(base, shR[0], shR[1], shR[2], elR[0], elR[1], elR[2], 0.14f, uni, fl)
+        seg(base, elR[0], elR[1], elR[2], rh[0], rh[1], rh[2], 0.13f, uni, fl)
+        joint(base, rh[0], rh[1], rh[2], 0.12f, glove, fl)
+        seg(base, shL[0], shL[1], shL[2], elL[0], elL[1], elL[2], 0.14f, uni, fl)
+        seg(base, elL[0], elL[1], elL[2], lh[0], lh[1], lh[2], 0.13f, uni, fl)
+        joint(base, lh[0], lh[1], lh[2], 0.12f, glove, fl)
         if (s.flash > 0f) partAt(gb, 0f, 0.01f, if (pistol) 0.38f else 0.98f, 0.14f, 0.14f, 0.12f, 0xFFE070, 0.2f)
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    /** Положение локтя для двухсегментной руки длиной 0.3 + 0.3: локоть уходит вниз и наружу (side: +1 правая, -1 левая). */
+    private fun bendElbow(sh: FloatArray, hd: FloatArray, side: Float): FloatArray {
+        val dx = hd[0] - sh[0]; val dy = hd[1] - sh[1]; val dz = hd[2] - sh[2]
+        val d = sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.05f, 0.58f)
+        val ux = dx / max(d, 1e-4f); val uy = dy / max(d, 1e-4f); val uz = dz / max(d, 1e-4f)
+        val h = sqrt(max(0f, 0.09f - (d * 0.5f) * (d * 0.5f)))
+        var px = side * 0.6f; var py = -1f; var pz = -0.2f
+        val dot = px * ux + py * uy + pz * uz
+        px -= ux * dot; py -= uy * dot; pz -= uz * dot
+        val pl = max(sqrt(px * px + py * py + pz * pz), 1e-4f)
+        return floatArrayOf(
+            (sh[0] + hd[0]) * 0.5f + px / pl * h,
+            (sh[1] + hd[1]) * 0.5f + py / pl * h,
+            (sh[2] + hd[2]) * 0.5f + pz / pl * h)
+    }
 
     private fun drawRifle(b: FloatArray, fl: Float) {
         partAt(b, 0f, 0f, -0.05f, 0.045f, 0.075f, 0.62f, 0x2B2B2B, fl)
