@@ -1035,6 +1035,33 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
         partAt(pm, cx, cy, cz, sx, sy, sz, col, flash)
     }
 
+    /** Где лежат руки на оружии (смещение от точки крепления): правая на рукояти, левая на цевье. */
+    private val gripR = arrayOf(floatArrayOf(0f, -0.09f, -0.02f), floatArrayOf(0f, -0.07f, 0.0f),
+        floatArrayOf(0f, -0.11f, 0.15f), floatArrayOf(0f, -0.12f, 0.18f))
+    private val gripL = arrayOf(floatArrayOf(0f, -0.07f, -0.28f), floatArrayOf(0f, -0.11f, -0.03f),
+        floatArrayOf(0f, -0.06f, -0.30f), floatArrayOf(0f, -0.05f, -0.20f))
+
+    /** Руки от плеч (в координатах камеры) к оружию: обе руки на любом стволе. */
+    private fun drawArms(bx: Float, by: Float, bz: Float) {
+        Mat.identity(ident)
+        val sleeve = 0x56623D
+        val glove = 0x2A2A2A
+        val sr = floatArrayOf(0.28f, -0.55f, 0.05f)
+        val sl = floatArrayOf(-0.24f, -0.55f, 0.0f)
+        val gr = gripR[wpn]
+        val gl = gripL[wpn]
+        val hr = floatArrayOf(bx + gr[0], by + gr[1], bz + gr[2])
+        val hl = floatArrayOf(bx + gl[0], by + gl[1], bz + gl[2])
+        val er = floatArrayOf((sr[0] + hr[0]) * 0.5f + 0.06f, min(sr[1], hr[1]) - 0.15f, (sr[2] + hr[2]) * 0.5f + 0.12f)
+        val el = floatArrayOf((sl[0] + hl[0]) * 0.5f - 0.05f, min(sl[1], hl[1]) - 0.15f, (sl[2] + hl[2]) * 0.5f + 0.05f)
+        seg(ident, sr[0], sr[1], sr[2], er[0], er[1], er[2], 0.075f, sleeve, 0f)
+        seg(ident, er[0], er[1], er[2], hr[0], hr[1], hr[2], 0.065f, sleeve, 0f)
+        joint(ident, hr[0], hr[1], hr[2], 0.09f, glove, 0f)
+        seg(ident, sl[0], sl[1], sl[2], el[0], el[1], el[2], 0.075f, sleeve, 0f)
+        seg(ident, el[0], el[1], el[2], hl[0], hl[1], hl[2], 0.065f, sleeve, 0f)
+        joint(ident, hl[0], hl[1], hl[2], 0.09f, glove, 0f)
+    }
+
     private fun drawViewmodel() {
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
         Mat.perspective(proj, 58f, aspect, 0.03f, 10f)
@@ -1061,6 +1088,7 @@ class Game(val world: World, private val sensK: Float, private val sfx: (Int, Fl
             2 -> drawShotgun(base, 0f)
             else -> drawSniper(base, 0f)
         }
+        drawArms(bx, by, bz)
         if (flashT > 0f) partAt(base, 0f, 0.012f, if (pistol) -0.4f else -0.66f, 0.09f, 0.09f, 0.06f, 0xFFE070, 0.25f)
     }
 
